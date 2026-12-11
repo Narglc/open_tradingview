@@ -1,0 +1,186 @@
+export const sources = ['open', 'high', 'low', 'close', 'volume', 'hl2', 'hlc3', 'ohlc4', 'hlcc4']
+export const palette = {
+  aqua: '#00BCD4',
+  black: '#363A45',
+  blue: '#2196F3',
+  fuchsia: '#E040FB',
+  gray: '#787B86',
+  green: '#4CAF50',
+  lime: '#00E676',
+  maroon: '#880E4F',
+  navy: '#311B92',
+  olive: '#808000',
+  orange: '#FF9800',
+  purple: '#9C27B0',
+  red: '#F23645',
+  silver: '#B2B5BE',
+  teal: '#089981',
+  white: '#FFFFFF',
+  yellow: '#FDD835',
+}
+export const shapeMap = new Map([
+  ['shape.labelup', 'arrowUp'],
+  ['shape.triangleup', 'arrowUp'],
+  ['shape.arrowup', 'arrowUp'],
+  ['shape.labeldown', 'arrowDown'],
+  ['shape.triangledown', 'arrowDown'],
+  ['shape.arrowdown', 'arrowDown'],
+  ['shape.square', 'square'],
+  ['shape.circle', 'circle'],
+])
+export const constants = new Map([
+  ...Object.entries(palette).map(([key, value]) => ['color.' + key, value]),
+  ...[
+    ...shapeMap.keys(),
+    'location.abovebar',
+    'location.belowbar',
+    'plot.style_line',
+    'plot.style_histogram',
+    'plot.style_columns',
+    'hline.style_dotted',
+    'hline.style_solid',
+    'hline.style_dashed',
+    'size.auto',
+    'size.tiny',
+    'size.small',
+    'size.normal',
+    'size.large',
+    'size.huge',
+  ].map((k) => [k, k]),
+  ['na', null],
+])
+
+// Only expose arguments whose effects can be computed or represented by the chart API.
+const signatures = {
+  indicator: 'title shorttitle overlay | max_lines_count',
+  study: 'title shorttitle overlay',
+  plot: 'series title color linewidth style',
+  fill: 'plot1 plot2 color title',
+  plotshape: 'series title style location color offset text textcolor | size transp',
+  hline: 'price title color linestyle linewidth',
+  barcolor: 'color | title',
+  alertcondition: 'condition title message',
+  'color.new': 'color transp',
+  bool: 'x',
+  int: 'x',
+  float: 'x',
+  na: 'x',
+  nz: 'source replacement',
+  iff: 'condition then else',
+  'math.abs': 'number',
+  'math.max': 'a b',
+  'math.min': 'a b',
+  'ta.ema': 'source length',
+  'ta.sma': 'source length',
+  'ta.rma': 'source length',
+  'ta.rsi': 'source length',
+  'ta.stdev': 'source length biased',
+  'ta.atr': 'length',
+  'ta.crossover': 'source1 source2',
+  'ta.crossunder': 'source1 source2',
+  'ta.cross': 'source1 source2',
+  security: 'symbol resolution expression | lookahead',
+  heikinashi: 'symbol',
+}
+const inputTypes = ['int', 'float', 'string', 'bool', 'source', 'color']
+// Typed overloads differ for options vs ranges. Accept common positionals and named constraints.
+for (const key of ['input', ...inputTypes.map((t) => 'input.' + t)])
+  signatures[key] = 'defval title | minval maxval step options group tooltip inline'
+export const aliases = new Map(
+  Object.keys(signatures)
+    .filter((k) => k.startsWith('ta.') || k.startsWith('math.'))
+    .map((k) => [k.split('.')[1], k]),
+)
+export const builtinArgs = new Map(Object.entries(signatures))
+
+export function marketValue(bar, name) {
+  switch (name) {
+    case 'hl2':
+      return (bar.high + bar.low) / 2
+    case 'hlc3':
+      return (bar.high + bar.low + bar.close) / 3
+    case 'ohlc4':
+      return (bar.open + bar.high + bar.low + bar.close) / 4
+    case 'hlcc4':
+      return (bar.high + bar.low + 2 * bar.close) / 4
+    default:
+      return bar[name]
+  }
+}
+
+export function withTransparency(color, transp = 0) {
+  if (color === null) return null
+  if (typeof color !== 'string' || !/^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(color))
+    throw Error('需要 #RRGGBB 或 #RRGGBBAA 颜色')
+  if (!Number.isFinite(transp) || transp < 0 || transp > 100) throw Error('透明度必须为 0 至 100')
+  return (
+    color.slice(0, 7) +
+    (transp
+      ? Math.round(((100 - transp) * 255) / 100)
+          .toString(16)
+          .padStart(2, '0')
+      : '')
+  )
+}
+
+function lengthOf(n) {
+  if (!Number.isInteger(n) || n < 1 || n > 5000) throw Error('指标周期必须是 1 至 5000 的整数')
+  return n
+}
+function average(state, x, n, rma) {
+  if (x == null) return state.avg ?? null
+  if (state.avg == null) {
+    if (!rma) return (state.avg = x)
+    state.sum = (state.sum ?? 0) + x
+    state.count = (state.count ?? 0) + 1
+    if (state.count < n) return null
+    return (state.avg = state.sum / n)
+  }
+  return (state.avg += (rma ? 1 / n : 2 / (n + 1)) * (x - state.avg))
+}
+
+export function ta(name, state, v, bar, previous, charge) {
+  const x = v.source
+  if (name.startsWith('ta.cross')) {
+    const { source1: a, source2: b } = v
+    const ok = [a, b, state.a, state.b].every(Number.isFinite)
+    const up = ok && a > b && state.a <= state.b,
+      down = ok && a < b && state.a >= state.b
+    state.a = a
+    state.b = b
+    return name === 'ta.cross' ? up || down : name === 'ta.crossover' ? up : down
+  }
+  const n = lengthOf(v.length)
+  if (state.length !== undefined && n !== state.length) throw Error('暂不支持动态变化的指标周期')
+  state.length = n
+  if (name === 'ta.atr') {
+    const tr = previous
+      ? Math.max(bar.high - bar.low, Math.abs(bar.high - previous.close), Math.abs(bar.low - previous.close))
+      : bar.high - bar.low
+    return average(state, tr, n, true)
+  }
+  if (name === 'ta.ema' || name === 'ta.rma') return average(state, x, n, name === 'ta.rma')
+  if (name === 'ta.rsi') {
+    if (x == null) return state.last ?? null
+    const prior = state.previous
+    state.previous = x
+    if (prior == null) return null
+    const up = average((state.up ??= {}), Math.max(x - prior, 0), n, true)
+    const down = average((state.down ??= {}), Math.max(prior - x, 0), n, true)
+    if (up == null) return null
+    return (state.last = down === 0 ? (up === 0 ? null : 100) : 100 - 100 / (1 + up / down))
+  }
+  const q = (state.queue ??= [])
+  if (x != null) {
+    const pos = state.pos ?? 0
+    state.sum = (state.sum ?? 0) - (q[pos] ?? 0) + x
+    q[pos] = x
+    state.pos = (pos + 1) % n
+  }
+  if (q.length < n) return null
+  const mean = state.sum / n
+  if (name === 'ta.sma') return mean
+  charge(n)
+  const divisor = v.biased === false ? n - 1 : n
+  return divisor ? Math.sqrt(q.reduce((acc, value) => acc + (value - mean) ** 2, 0) / divisor) : null
+}

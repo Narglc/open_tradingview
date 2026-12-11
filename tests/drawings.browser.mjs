@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from 'vite'
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const cacheDir = await mkdtemp(join(tmpdir(), 'openchart-drawings-vite-'))
+let vite, browser
+try {
+  vite = await createServer({
+    configFile: false, cacheDir, logLevel: 'error', optimizeDeps: { entries: [], include: ['lightweight-charts'] },
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+  })
+  await vite.listen()
+  // Set the physical backing scale as well as Playwright's emulated device scale.
+  browser = await chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, args: ['--force-device-scale-factor=2'],
+  })
+  const context = await browser.newContext({ viewport: { width: 820, height: 640 }, deviceScaleFactor: 2, hasTouch: true })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  await context.route('**/drawing-fixture', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<meta charset="utf-8"><style>body{margin:0}#host{width:100vw;height:600px}</style><div id="host"></div>',
+  }))
+  await page.goto(vite.resolvedUrls.local[0] + 'drawing-fixture')
+  const mount = (target = page) => target.evaluate(async () => {
+    const { createTerminalChart } = await import('/src/chart/index.js')
+    const { computeBuiltin } = await import('/src/chart/builtins.js')
+    const all = Array.from({ length: 210 }, (_, i) => {
+      const close = 100 + 9 * Math.sin(i / 8) + 2 * Math.cos(i / 3)
+      return { time: 1700000000 + (i + (i > 160 ? 5 : 0)) * 300,
+        open: close - Math.cos(i), high: close + 2, low: close - 2, close, volume: 50 + i % 17 * 10 }
+    })
+    const host = document.getElementById('host')
+    window.inspected = []
+    window.terminal = createTerminalChart(host, {
+      onDrawingState: s => { window.state = s }, onSettings() {},
+      onCrosshair: i => { window.hover = i }, onInspectBar: i => inspected.push(i),
+    })
+    window.render = ({ symbol = 'BTC', interval = '5m', exchange = 'OKX', first = 0, renamed = false } = {}) => {
+      const candles = all.slice(first)
+      const studies = ['boll', 'volume', 'rsi'].map(id => {
+        const s = computeBuiltin(id, {}, candles)
+        return { ...s, id, title: renamed ? 'Other ' + id : s.title }
+      })
+      terminal.setData({ candles, studies, symbol, interval, exchange })
+    }
+    window.stored = () => Object.keys(localStorage)
+      .filter(key => key.startsWith('openchart.drawings.v2.["OKX","BTC","5m"].'))
+      .map(key => JSON.parse(localStorage.getItem(key))).filter(Boolean)
+      .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+    window.decode = async blob => {
+      const image = await createImageBitmap(blob)
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      image.close()
+      return ctx.getImageData(0, 0, canvas.width, canvas.height)
+    }
+    // Compare crops in CSS pixels. An exported image has a header above the chart.
+    window.compare = (a, b, rect, offsetA = 0, offsetB = 0) => {
+      const scale = a.width / host.clientWidth
+      const { x, y, width, height } = rect
+      let total = 0, changed = 0, ink = 0, matchingInk = 0
+      for (let j = Math.round(y * scale); j < Math.round((y + height) * scale); j++) {
+        for (let i = Math.round(x * scale); i < Math.round((x + width) * scale); i++) {
+          const ai = 4 * ((j + offsetA) * a.width + i)
+          const bi = 4 * ((j + offsetB) * b.width + i)
+          const diff = Math.max(...[0, 1, 2].map(k => Math.abs(a.data[ai + k] - b.data[bi + k])))
+          total++
+          if (diff > 10) changed++
+          if (Math.max(a.data[ai], a.data[ai + 1], a.data[ai + 2]) > 95) {
+            ink++
+            if (diff <= 20) matchingInk++
+          }
+        }
+      }
+      return { total, changed, ink, matchingInk }
+    }
+    render()
+    terminal.setVisibleBars(80)
+  })
+  const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  const tool = name => page.evaluate(t => terminal.setTool(t), name)
+  await mount()
+  await frame()
+  const volumeRow = page.locator('[data-study-id="volume"]')
+  const volumeBox = await volumeRow.boundingBox()
+  const overlayTitle = await page.locator('[data-study-id="boll"] strong').boundingBox()
+  await page.mouse.click(overlayTitle.x + 4, overlayTitle.y + 5)
+  await page.mouse.click(350, volumeBox.y + 35)
+  await page.mouse.click(802, 110)
+  await volumeRow.getByRole('button').click()
+  await page.mouse.move(230, 150)
+  await page.mouse.down()
+  await page.mouse.move(280, 150, { steps: 5 })
+  await page.mouse.move(230, 150, { steps: 5 })
+  await page.mouse.up()
+  await page.mouse.move(230, 150)
+  await page.mouse.down()
+  await page.mouse.move(233, 152)
+  await page.mouse.up()
+  assert.deepEqual(await page.evaluate(() => state), { canUndo: false, canClear: false })
+  assert.deepEqual(await page.evaluate(() => window.inspected), [])
+  await page.evaluate(() => terminal.setVisibleBars(80))
+  await frame()
+  await page.mouse.click(305, 160)
+  const inspected = await page.evaluate(() => {
+    if (window.inspected.length !== 1 || window.inspected[0] !== hover || !Number.isInteger(hover)) throw Error('Wrong inspected candle')
+    return [...window.inspected]
+  })
+  await tool('horizontal')
+  await page.mouse.click(overlayTitle.x + 4, overlayTitle.y + 5)
+  await page.mouse.click(150, 110)
+  await tool('trend')
+  await page.mouse.click(150, 240)
+  await page.mouse.click(320, 120)
+  await tool('measure')
+  await page.mouse.click(530, 95)
+  await page.mouse.click(280, 185)
+  const saved = await page.evaluate(() => stored())
+  assert.deepEqual(await page.evaluate(() => window.inspected), inspected)
+  assert.deepEqual(saved.map(s => s.type), ['horizontal', 'trend', 'measure'])
+  assert.ok(saved[2].bars < 0 && saved[2].end.price < saved[2].start.price)
+  assert.notEqual(saved[2].bars, (saved[2].end.time - saved[2].start.time) / 300, 'actual bars across the gap')
+  await tool('crosshair')
+  await page.mouse.move(810, 630)
+  await page.reload()
+  await mount()
+  await frame()
+  assert.deepEqual(await page.evaluate(() => stored()), saved)
+  assert.deepEqual(await page.evaluate(() => state), { canUndo: true, canClear: true })
+
+  const file = await page.evaluate(async () => {
+    const blob = await terminal.exportPng()
+    window.original = await decode(blob)
+    return { type: blob.type, signature: [...new Uint8Array(await blob.slice(0, 8).arrayBuffer())],
+      width: original.width, height: original.height }
+  })
+  assert.deepEqual(file, { type: 'image/png', signature: [137, 80, 78, 71, 13, 10, 26, 10], width: 1640, height: 1272 })
+  const screenshot = await page.locator('#host').screenshot()
+  const regions = await page.evaluate(async base64 => {
+    const screen = await decode(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'image/png' }))
+    window.header = original.height - screen.height
+    const y = id => document.querySelector('[data-study-id="' + id + '"]').getBoundingClientRect().top
+    const volume = y('volume'), rsi = y('rsi')
+    const boxes = {
+      main: { x: 45, y: 40, width: 660, height: volume - 52 },
+      volume: { x: 45, y: volume + 24, width: 660, height: rsi - volume - 35 },
+      rsi: { x: 45, y: rsi + 24, width: 660, height: 564 - rsi - 24 },
+      priceAxis: { x: 756, y: 0, width: 62, height: 570 },
+      timeAxis: { x: 5, y: 576, width: 740, height: 24 },
+      watermark: document.querySelector('#tv-attr-logo svg').getBoundingClientRect(),
+    }
+    return Object.fromEntries(Object.entries(boxes).map(([name, box]) => [name, compare(screen, original, box, 0, header)]))
+  }, screenshot.toString('base64'))
+  for (const [name, { ink, matchingInk }] of Object.entries(regions)) {
+    assert.ok(ink > 100 && matchingInk / ink > 0.88, name + ' screen/PNG foreground ' + matchingInk + '/' + ink)
+  }
+  console.log('Decoded PNG matches the live main pane, volume, RSI, both axes and attribution:', file.width, '×', file.height)
+
+  const diffs = await page.evaluate(async () => {
+    // Export directly after a study redraw, before the scheduled DOM legend layout.
+    render({ renamed: true })
+    const renamed = await decode(await terminal.exportPng())
+    const legends = [...document.querySelectorAll('.otv-chart-legends')].map(group => {
+      const y = group.getBoundingClientRect().top
+      return compare(original, renamed, { x: 10, y, width: 100, height: 23 }, header, header).changed
+    })
+    render()
+    const inFlight = terminal.exportPng()
+    const title = { x: 8, y: 3, width: 290, height: 30 }
+    const metadata = []
+    for (const market of [{ exchange: 'OTHER' }, { symbol: 'ETH' }, { interval: '1h' }]) {
+      render(market)
+      if (state.canUndo || state.canClear) throw Error('Unexpected drawings in ' + JSON.stringify(market))
+      metadata.push(compare(original, await decode(await terminal.exportPng()), title).changed)
+    }
+    const beforeSwitch = compare(original, await decode(await inFlight), title).changed
+    render({ first: 170 }) // only one endpoint remains in this rolling window
+    const clipped = await decode(await terminal.exportPng())
+    terminal.undoDrawing()
+    const rolled = compare(clipped, await decode(await terminal.exportPng()),
+      { x: 15, y: 45, width: 310, height: 240 }, header, header).changed
+    render()
+    terminal.setVisibleBars(80)
+    const withoutMeasure = await decode(await terminal.exportPng())
+    const fill = compare(original, withoutMeasure, { x: 330, y: 123, width: 55, height: 28 }, header, header)
+    return { legends, metadata, beforeSwitch, fill, rolled }
+  })
+  for (const changed of [...diffs.legends, ...diffs.metadata]) assert.ok(changed > 100, 'exported label changed pixels: ' + changed)
+  assert.equal(diffs.beforeSwitch, 0, 'in-flight export belongs to the captured market')
+  assert.ok(diffs.rolled > 1000, 'the visible part of a measurement survives endpoint eviction')
+  assert.ok(diffs.fill.changed / diffs.fill.total > 0.9, 'undo removed the shaded measurement region')
+  assert.deepEqual(await page.evaluate(() => stored().map(s => s.type)), ['horizontal', 'trend'])
+
+  await page.evaluate(() => { terminal.setMode('line'); render({ first: 15 }); terminal.setTool('measure') })
+  await frame()
+  await page.touchscreen.tap(255, 110)
+  await page.touchscreen.tap(255, 185)
+  await page.touchscreen.tap(440, 150)
+  await page.touchscreen.tap(260, 150)
+  const touches = await page.evaluate(() => stored().slice(2))
+  assert.equal(touches.length, 2)
+  assert.ok(touches[0].bars === 0 && touches[0].start.price > touches[0].end.price)
+  assert.ok(touches[1].bars < 0 && touches[1].start.price === touches[1].end.price)
+  await page.evaluate(() => terminal.clearDrawings())
+  await page.reload()
+  await mount()
+  assert.deepEqual(await page.evaluate(() => state), { canUndo: false, canClear: false })
+  const peer = await context.newPage()
+  peer.on('pageerror', e => errors.push(e.message))
+  await peer.goto(page.url())
+  await mount(peer)
+  await tool('horizontal')
+  await peer.evaluate(() => terminal.setTool('horizontal'))
+  await page.mouse.click(240, 130)
+  await peer.waitForFunction(() => state.canUndo)
+  await peer.evaluate(() => terminal.undoDrawing())
+  await page.waitForFunction(() => !state.canUndo)
+  await Promise.all([page.mouse.click(180, 100), peer.mouse.click(370, 160)])
+  await page.waitForFunction(() => stored().length === 2)
+  await page.reload()
+  await mount()
+  assert.equal(await page.evaluate(() => new Set(stored().map(s => s.id)).size), 2)
+  await page.evaluate(() => terminal.clearDrawings())
+  await peer.waitForFunction(() => !state.canClear)
+  await peer.close()
+  await page.evaluate(() => terminal.destroy())
+  assert.deepEqual(errors, [])
+  console.log('Rapid mouse/touch placement, inspection, rolling history, simultaneous tabs, undo and clear passed')
+} finally {
+  await browser?.close()
+  await vite?.close()
+  await rm(cacheDir, { recursive: true, force: true })
+}

@@ -1,0 +1,118 @@
+// Original example implementations. Attribution links identify the community indicators.
+const rangeUrl = 'https://www.tradingview.com/script/J8GzFGfD/'
+const utUrl = 'https://www.tradingview.com/script/n8ss8BID/'
+const qqeUrl = 'https://www.tradingview.com/script/TpUW4muw/'
+
+export const pineExamples = [
+  {
+    id: 'range',
+    name: 'Range Filter · 5min',
+    url: rangeUrl,
+    author: 'DonovanWall / guikroth / tvenn（PHVNTOM_TRADER）',
+    source: `//@version=5
+// 本项目独立实现。原思路 DonovanWall，guikroth 改编，tvenn 发布 v5。
+// ${rangeUrl}
+indicator("Range Filter · 5min", overlay=true)
+price = input.source(close, "Source")
+length = input.int(100, "Sampling Period", minval=1)
+factor = input.float(3.0, "Range Multiplier", minval=0.1)
+changeSize = ta.ema(math.abs(price - price[1]), length)
+width = factor * ta.ema(changeSize, 2 * length - 1)
+
+center = 0.0
+last = nz(center[1])
+center := price > last ? math.max(last, price - width) : math.min(last, price + width)
+slope = 0
+slope := center > center[1] ? 1 : center < center[1] ? -1 : nz(slope[1])
+moving = price != price[1]
+rising = slope == 1 and price > center and moving
+falling = slope == -1 and price < center and moving
+side = 0
+side := rising ? 1 : falling ? -1 : side[1]
+
+tone = slope > 0 ? color.white : slope < 0 ? color.blue : #90bff9
+mid = plot(center, "Range Filter", color=tone, linewidth=2)
+hi = plot(center + width, "High Target", color=color.new(color.white, 70))
+lo = plot(center - width, "Low Target", color=color.new(color.blue, 70))
+fill(hi, mid, color.new(color.white, 90))
+fill(lo, mid, color.new(color.blue, 90))
+barcolor(rising ? color.white : falling ? color.blue : #90bff9)
+plotshape(rising and side[1] == -1, "Buy", shape.labelup, location.belowbar, color.new(#aaaaaa, 20), text="Buy")
+plotshape(falling and side[1] == 1, "Sell", shape.labeldown, location.abovebar, color.new(color.blue, 20), text="Sell")`,
+  },
+  {
+    id: 'ut',
+    name: 'UT Bot Alerts',
+    url: utUrl,
+    author: 'QuantNomad（原作 Yo_adriiiiaan，构思 HPotter）',
+    source: `//@version=4
+// 本项目独立实现，参考 QuantNomad 的 UT Bot Alerts。
+// ${utUrl}
+study("UT Bot Alerts", overlay=true)
+key = input(1, title="Sensitivity")
+period = input(10, title="ATR Period", minval=1)
+useHA = input(false, title="Use Heikin Ashi close")
+price = useHA ? ohlc4 : close
+gap = key * atr(period)
+stop = 0.0
+prior = nz(stop[1])
+aboveStop = price > prior
+belowStop = price < prior
+stop := aboveStop and price[1] > prior ? max(prior, price - gap) :
+   belowStop and price[1] < prior ? min(prior, price + gap) :
+   aboveStop ? price - gap : price + gap
+up = crossover(price, stop)
+down = crossover(stop, price)
+barcolor(price > stop ? color.green : price < stop ? color.red : na)
+plotshape(up, "Buy", shape.labelup, location.belowbar, color.green, text="Buy")
+plotshape(down, "Sell", shape.labeldown, location.abovebar, color.red, text="Sell")`,
+  },
+  {
+    id: 'qqe',
+    name: 'QQE MOD',
+    url: qqeUrl,
+    author: 'Mihkel00（基于 Glaz 的 QQE）',
+    source: `//@version=6
+// 本项目独立实现，参考 Mihkel00 的双 QQE 与布林带信号。
+// ${qqeUrl}
+indicator("QQE MOD", overlay=false)
+firstSource = input.source(close, "Primary source")
+firstLen = input.int(6, "Primary RSI length", minval=1)
+firstSmooth = input.int(5, "Primary smoothing", minval=1)
+firstWidth = input.float(3.0, "Primary QQE factor")
+secondSource = input.source(close, "Secondary source")
+secondLen = input.int(6, "Secondary RSI length", minval=1)
+secondSmooth = input.int(5, "Secondary smoothing", minval=1)
+secondWidth = input.float(1.61, "Secondary QQE factor")
+threshold = input.float(3.0, "Secondary threshold")
+window = input.int(50, "Band length", minval=1)
+scale = input.float(0.35, "Band multiplier", minval=0.001, maxval=5, step=0.1)
+
+channel(seriesPrice, period, smoothing, multiple) =>
+    oscillator = ta.ema(ta.rsi(seriesPrice, period), smoothing)
+    spread = multiple * ta.ema(math.abs(oscillator - oscillator[1]), 2 * period - 1)
+    floorBand = 0.0
+    ceilBand = 0.0
+    floorBand := oscillator[1] > floorBand[1] and oscillator > floorBand[1] ? math.max(floorBand[1], oscillator - spread) : oscillator - spread
+    ceilBand := oscillator[1] < ceilBand[1] and oscillator < ceilBand[1] ? math.min(ceilBand[1], oscillator + spread) : oscillator + spread
+    switchUp = ta.cross(oscillator, ceilBand[1])
+    switchDown = ta.cross(floorBand[1], oscillator)
+    mode = 0
+    mode := switchUp ? 1 : switchDown ? -1 : mode[1]
+    axis = mode == 1 ? floorBand : ceilBand
+    [axis - 50, oscillator - 50]
+
+[reference, fast] = channel(firstSource, firstLen, firstSmooth, firstWidth)
+[signal, slow] = channel(secondSource, secondLen, secondSmooth, secondWidth)
+basis = ta.sma(reference, window)
+radius = ta.stdev(reference, window) * scale
+isUp = slow > threshold and fast > basis + radius
+isDown = slow < -threshold and fast < basis - radius
+histColor = math.abs(slow) > threshold ? color.new(#707070, 20) : na
+plot(signal, "Secondary QQE Trend Line", color.white, linewidth=2)
+plot(slow, "Secondary RSI Histogram", histColor, style=plot.style_columns)
+plot(isUp ? slow : na, "QQE Up Signal", #00c3ff, style=plot.style_columns)
+plot(isDown ? slow : na, "QQE Down Signal", #ff0062, style=plot.style_columns)
+hline(0, "Zero Line", color.white, linestyle=hline.style_dotted)`,
+  },
+]

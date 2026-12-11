@@ -1,0 +1,69 @@
+# OpenChart
+
+可自托管的加密货币图表工作台。默认打开 OKX 的 BTC/USDT 五分钟 K 线，同时展示 Range Filter、布林带、成交量和 RSI。点图例旁的设置按钮可以调参，同一指标可以添加多次。币对、周期、自选列表和已添加的脚本保存在当前浏览器。
+
+## 本地运行
+
+需要 Node.js 22.12 或更新版本。
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+打开 [本机工作台](http://127.0.0.1:18765/)。修改界面时可以单独运行 `npm run dev`。生产入口为 `server/start.mjs`，支持用 `HOST` 和 `PORT` 修改监听地址。
+
+## 图表和行情
+
+- 支持 BTC、ETH、SOL、XRP、DOGE 和 LINK 的 USDT 现货，周期可选 1 分钟、5 分钟、15 分钟、1 小时、4 小时和 UTC 日线。
+- K 线、成交量和 RSI 共用时间轴及十字线。滚轮缩放，拖拽平移，也可以拖动副图分隔线调整高度。左侧工具支持绘制水平线和趋势线。
+- 点「指标」添加指标，在「已添加」中调整参数、隐藏或移除。BOLL 默认取 20 周期简单均值，上下各 2 个总体标准差，可以修改基线类型与显示偏移。RSI 默认使用 14 周期 Wilder 平滑，可调整信号均线和超买超卖线。VOLUME 显示基础币成交量，支持均量线和前收盘价着色。
+- 在「指标 → 内置指标」中点 KDJ 或 MACD 旁的加号，每项会打开独立副图。两者可以同时使用，点图例旁的设置按钮可修改参数。
+  - KDJ 默认用 9 根 K 线计算 RSV，K、D 各用 3 周期递推平滑。K 和 D 从 50 起算，J 等于 3K − 2D，可超出 0–100。首个完整窗口前留空，窗口内高低价相等时沿用上一个 RSV，初值为 50。[KDJ 社区公式](https://www.tradingview.com/script/BNpuF7dG-KDJ-indicator/)
+  - MACD 默认取收盘价，使用 12、26、9 周期的 EMA。DIF 为快慢均线之差，DEA 为信号线，柱高取 DIF − DEA。四种柱色表示正负和相对上一根的增减，快慢线和信号线均可单独选择 EMA 或 SMA。[TradingView MACD 说明](https://www.tradingview.com/support/solutions/43000502344-moving-average-convergence-divergence-macd/)
+- 每个币对和周期保留 900 根连续 K 线，供指标预热和向左查看。网页在前台约每 8 秒刷新一次。服务端向 OKX 增量请求近期 K 线，最新一根随成交变化。24 小时涨跌幅以交易所的滚动 24 小时开盘价为基准。
+- 首屏读取随项目保存的真实行情快照，再刷新当前行情。如果上游暂时不可用，页面展示缓存或快照，并保留采集时间。时间轴和底栏均使用 UTC。
+
+## 看盘工作区
+
+- **指标模板**位于「指标」旁，快捷键为 `T`。「短线动量」组合成交量、KDJ、MACD，「布林通道」组合 BOLL、成交量、RSI，「社区信号」组合 Range Filter、QQE MOD 和成交量。可以将当前组合命名保存，包含 Pine 源码、输入参数、显示顺序和显隐状态。应用模板后可用「恢复切换前的指标」找回上一组。模板保存到当前浏览器。
+- **数据窗口**位于自选列表下方。十字线指向哪根 K 线，窗口就显示那根的 UTC 时间、开高低收、成交量、可见指标和脚本标记。单击主图可固定读数，移开鼠标后仍能查看。用前后箭头逐根切换，点「最新」回到当前。手机从图表下方的「数据」进入。
+- **区间测量**通过主图上的两个点显示带方向的价差、百分比和间隔的 K 线根数。水平线、趋势线和测量按交易所、币对、周期保存在本机，可撤销最后一笔。手机从图表下方的「画线」进入。
+- **导出图表**使用顶部的相机按钮，下载当前可视范围的 PNG，包含币对、周期、交易所、图例、各副图及画线。
+
+指标模板的设计参考了 aggr.trade 将脚本与参数一起保存的方式。画线与图片导出参考了 KLineChart Pro 的图表工具栏，以及 Lightweight Charts Python 按标签保存、恢复标注的工作流。[aggr.trade 指标预设](https://github.com/Tucsky/aggr/blob/master/src/components/chart/IndicatorPresetDialog.vue) · [KLineChart Pro 工具栏](https://github.com/klinecharts/pro/tree/main/src/widget) · [Lightweight Charts Python 画线工具](https://lightweight-charts-python.readthedocs.io/en/latest/reference/toolbox.html)
+
+## 粘贴社区指标
+
+打开「Pine 编辑器」，粘贴完整源码，再点「添加到图表」。脚本的 `input` 声明生成设置表单，`overlay` 决定主图或副图。默认 Range Filter 沿用图表红绿 K 线配色，可在设置中打开脚本配色。新粘贴的指标默认使用源码配色。
+
+编辑器内置三个独立编写的示例，源码中注明原作者和出处。下面三个社区发布版本也已用公开原始源码验证过。
+
+| 社区指标 | Pine 版本 | 已验证的图表效果 |
+|---|---|---|
+| [Range Filter Buy and Sell 5min](https://www.tradingview.com/script/J8GzFGfD/) | v5 | 过滤线、上下通道、填色、K 线配色和买卖标记 |
+| [UT Bot Alerts](https://www.tradingview.com/script/n8ss8BID/) | v4 | ATR 跟踪、同周期平均 K 线收盘价、买卖标记 |
+| [QQE MOD](https://www.tradingview.com/script/TpUW4muw/) | v6 | 双 QQE、动量柱、趋势线、零线和脚本参数 |
+
+本地 Pine 解释器在浏览器 Worker 中逐根计算。当前支持历史引用、条件分支、自定义函数、元组、常用均线、ATR、RSI、标准差和交叉计算，支持 `plot`、`plotshape`、`fill`、`hline` 和 `barcolor`。脚本使用跨品种或跨周期取数、循环等未支持的表达式时，编辑器会显示错误并保留原图。回放和策略回测留到下一阶段。
+
+## 验证
+
+```sh
+npm test
+npx playwright install chromium
+npm run test:chart
+# 在另一个终端启动工作台后运行
+npm run test:browser
+```
+
+浏览器测试通过 `APP_URL` 指定工作台地址，设置 `SCREENSHOT_DIR` 可以导出桌面和手机截图。要验证公开原版，另将三个作者的源码分别保存为 `range.pine`、`ut.pine` 和 `qqe.pine`，将 `PINE_FIXTURE_DIR` 指向它们所在的目录。单元测试和浏览器测试都会使用这些原文。
+
+运行 `npm run verify:reference` 可联网核对默认指标。脚本用交易所、币对、周期和开盘时间对齐 OKX 与 TradingView 的已收盘 K 线，再比较收盘价、RSI、布林带上下轨、成交量和 MACD 的 DIF、DEA。
+
+内置指标的参数可参阅 TradingView 的[相对强弱指数说明](https://www.tradingview.com/support/solutions/43000502338-relative-strength-index-rsi/)、[平滑均线说明](https://www.tradingview.com/support/solutions/43000742042/)、[布林带说明](https://www.tradingview.com/support/solutions/43000501840-bollinger-bands-bb/)和[成交量说明](https://www.tradingview.com/support/solutions/43000591617-volume/)。
+
+## 开源许可
+
+本项目采用 [Apache License 2.0](LICENSE)。图表使用 TradingView 的 Lightweight Charts，第三方署名随构建产物提供。[依赖署名](public/NOTICE.txt)

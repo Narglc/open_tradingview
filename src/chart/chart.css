@@ -1,0 +1,50 @@
+.otv-chart {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+  overflow: hidden;
+  background: #10141c;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.otv-chart-canvas { position: absolute; inset: 0; }
+.otv-chart-tools .otv-chart-canvas canvas { cursor: crosshair; }
+.otv-chart-legends {
+  position: absolute;
+  z-index: 2;
+  left: 9px;
+  max-width: calc(100% - 85px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  pointer-events: none;
+}
+.otv-chart-legend {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 23px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgb(16 20 28 / 82%);
+  color: #bfc9d8;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.otv-chart-legend strong { font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 45%; }
+.otv-chart-muted strong { color: #788498; }
+.otv-chart-values, .otv-chart-values > span, .otv-chart-buttons { display: inline-flex; align-items: center; }
+.otv-chart-values { gap: 9px; overflow: hidden; }
+.otv-chart-values > span { gap: 4px; }
+.otv-chart-values small { color: #8895a9; font-size: 10px; }
+.otv-chart-values b { font-size: 11px; font-weight: 500; }
+.otv-chart-buttons { gap: 1px; pointer-events: auto; }
+.otv-chart-buttons:empty { display: none; }
+.otv-chart-buttons button { appearance: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 3px; width: 21px; height: 21px; background: transparent; color: #8a97ac; cursor: pointer; }
+.otv-chart-buttons button:hover, .otv-chart-buttons button:focus-visible { background: #263044; color: #ebf0f9; }
+.otv-chart-buttons svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

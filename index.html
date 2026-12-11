@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#10141c" />
+    <link rel="icon" href="/openchart.svg" type="image/svg+xml" />
+    <title>OpenChart · 加密行情工作台</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <button class="brand" data-act="home" aria-label="OpenChart 图表工作台">
+          <img src="/openchart.svg" width="29" height="29" alt="" /><span>OpenChart</span>
+        </button>
+        <nav class="global-nav" aria-label="工作区">
+          <button class="nav-current" data-act="home">
+            <i data-icon="layout"></i><span>图表工作台</span>
+          </button>
+          <button data-act="pine"><i data-icon="code"></i><span>Pine 编辑器</span></button>
+        </nav>
+        <div class="top-actions">
+          <span id="feed-state" class="feed-status"><b></b><span>正在连接</span></span>
+          <span class="hairline"></span>
+          <button class="icon-button" data-act="export-chart" title="导出图表 PNG" aria-label="导出图表 PNG" disabled>
+            <i data-icon="camera"></i>
+          </button>
+          <button class="icon-button" data-act="watch" title="切换自选列表" aria-label="切换自选列表">
+            <i data-icon="panel"></i>
+          </button>
+          <button class="icon-button fullscreen-button" data-act="fullscreen" title="全屏" aria-label="全屏">
+            <i data-icon="expand"></i>
+          </button>
+        </div>
+      </header>
+      <div class="terminal">
+        <aside class="tool-rail" aria-label="图表工具">
+          <button data-tool="crosshair" class="rail-button selected" title="十字光标" aria-label="十字光标">
+            <i data-icon="crosshair"></i>
+          </button>
+          <button data-tool="trend" class="rail-button" title="趋势线" aria-label="趋势线" hidden>
+            <i data-icon="trend"></i>
+          </button>
+          <button data-tool="horizontal" class="rail-button" title="水平线" aria-label="水平线" hidden>
+            <i data-icon="horizontal"></i>
+          </button>
+          <button data-tool="measure" class="rail-button" title="区间测量" aria-label="区间测量">
+            <i data-icon="ruler"></i>
+          </button>
+          <span class="rail-rule"></span>
+          <button data-act="library" class="rail-button" title="添加指标" aria-label="添加指标">
+            <i data-icon="wave"></i>
+          </button>
+          <button data-act="applied" class="rail-button" title="管理图层" aria-label="管理图层">
+            <i data-icon="layers"></i>
+          </button>
+          <button data-act="pine" class="rail-button" title="Pine 编辑器" aria-label="Pine 编辑器">
+            <i data-icon="code"></i>
+          </button>
+          <span class="rail-rule"></span>
+          <button data-act="fit" class="rail-button" title="适应全部数据" aria-label="适应全部数据">
+            <i data-icon="fit"></i>
+          </button>
+          <button data-act="undo-drawing" class="rail-button" title="撤销画线" aria-label="撤销画线" disabled>
+            <i data-icon="undo"></i>
+          </button>
+          <button data-act="clear-drawings" class="rail-button" title="清除画线" aria-label="清除画线" hidden>
+            <i data-icon="eraser"></i>
+          </button>
+          <button
+            data-act="help"
+            class="rail-button rail-last"
+            title="快捷键与图表操作"
+            aria-label="快捷键与图表操作"
+          >
+            <i data-icon="help"></i>
+          </button>
+        </aside>
+        <main class="chart-workspace">
+          <div class="chart-toolbar">
+            <button class="symbol-button" data-act="symbols" title="选择交易对">
+              <i data-icon="search"></i><strong id="symbol-button-name">BTCUSDT</strong
+              ><i data-icon="chevron"></i>
+            </button>
+            <span class="toolbar-rule"></span>
+            <div id="intervals" class="intervals" aria-label="K 线周期"></div>
+            <span class="toolbar-rule"></span>
+            <button class="indicator-button" data-act="library">
+              <i data-icon="indicator"></i><span>指标</span>
+            </button>
+            <button class="template-button" data-act="templates" title="指标模板 (T)" aria-label="指标模板">
+              <i data-icon="templates"></i><span>指标模板</span>
+            </button>
+            <button
+              class="tool-link mode-button"
+              id="chart-mode"
+              data-act="mode"
+              title="切换图表样式"
+              aria-label="切换图表样式"
+              hidden
+            >
+              <i data-icon="candles"></i>
+            </button>
+          </div>
+          <section class="chart-stage" aria-label="行情图表">
+            <div class="chart-heading">
+              <span class="coin emblem" id="chart-coin"></span>
+              <div class="instrument-title">
+                <div>
+                  <h1 id="instrument-title">比特币 / 泰达币</h1>
+                  <span class="spot-badge">现货</span>
+                </div>
+                <p id="instrument-meta">BTC / USDT</p>
+              </div>
+              <div class="heading-market" aria-label="当前交易对行情">
+                <strong id="heading-price">—</strong>
+                <span id="heading-change"></span>
+              </div>
+              <button
+                class="icon-button chart-fit"
+                data-act="reset"
+                title="重置图表视图"
+                aria-label="重置图表视图"
+              >
+                <i data-icon="fit"></i>
+              </button>
+            </div>
+            <div class="ohlc" id="ohlc" aria-label="K 线开高低收"></div>
+            <div class="chart-canvas-wrap">
+              <div id="chart-host"></div>
+              <div id="chart-message" class="chart-message">正在载入 K 线…</div>
+            </div>
+            <div class="chart-bottom">
+              <div class="range-presets" aria-label="显示根数">
+                <span>显示</span><button data-bars="50">50 根</button><button data-bars="100">100 根</button
+                ><button data-bars="all">全部</button>
+              </div>
+              <button class="mobile-tools" data-act="drawing-tools" aria-label="画线工具"><i data-icon="ruler"></i>画线</button>
+              <button class="mobile-tools" data-act="inspect" aria-label="查看数据窗口"><i data-icon="readings"></i>数据</button>
+              <span class="bottom-spacer"></span
+              ><button class="bottom-editor" data-act="pine"><i data-icon="code"></i>Pine 编辑器</button>
+            </div>
+          </section>
+        </main>
+        <button id="drawer-scrim" aria-label="关闭自选列表" data-act="watch" hidden></button>
+        <aside class="watch-panel" aria-label="自选行情">
+          <div class="watch-heading">
+            <h2><i data-icon="watchlist"></i>自选列表</h2>
+            <button class="icon-button" data-act="symbols" title="管理自选交易对" aria-label="管理自选交易对">
+              <i data-icon="plus"></i></button
+            ><button class="icon-button mobile-close" data-act="watch" aria-label="关闭自选列表">
+              <i data-icon="close"></i>
+            </button>
+          </div>
+          <div class="watch-columns"><span>交易对</span><span>最新价</span><span>24h 涨跌</span></div>
+          <div id="watch-rows" class="watch-rows"></div>
+          <div class="detail-tabs" role="tablist" aria-label="行情侧栏">
+            <button id="readings-tab" role="tab" aria-selected="true" aria-controls="inspector-panel" data-detail-tab="readings"><i data-icon="readings"></i>数据窗口</button>
+            <button id="quote-tab" role="tab" aria-selected="false" aria-controls="quote-panel" data-detail-tab="quote" tabindex="-1"><i data-icon="activity"></i>行情详情</button>
+          </div>
+          <section id="inspector-panel" role="tabpanel" aria-labelledby="readings-tab"></section>
+          <section id="quote-panel" class="quote-detail" role="tabpanel" aria-labelledby="quote-tab" hidden>
+            <div class="detail-asset">
+              <span class="coin" id="detail-coin"></span>
+              <div><strong id="detail-name">比特币</strong><span id="detail-pair">BTC / USDT</span></div>
+            </div>
+            <div class="quote-price"><strong id="last-price">—</strong><span>USDT</span></div>
+            <div class="quote-change" id="quote-change">—</div>
+            <canvas id="spark" height="55" aria-label="最近 48 根 K 线收盘价走势"></canvas>
+            <div class="daily-range">
+              <div><span>24h 价格区间</span><i data-icon="range"></i></div>
+              <div class="range-track"><b id="range-pin"></b></div>
+              <div class="range-values"><b id="day-low">—</b><b id="day-high">—</b></div>
+            </div>
+            <dl class="quote-facts">
+              <div>
+                <dt>24h 成交量</dt>
+                <dd id="day-volume">—</dd>
+              </div>
+              <div>
+                <dt>行情来源</dt>
+                <dd id="quote-exchange">—</dd>
+              </div>
+            </dl>
+          </section>
+        </aside>
+      </div>
+      <footer class="statusbar">
+        <span class="status-left"><i data-icon="database"></i><span id="data-stamp">载入行情中</span></span
+        ><span class="status-right"
+          ><span id="save-state"><i data-icon="saved"></i>本地工作区</span><time id="utc-clock"></time
+        ></span>
+      </footer>
+    </div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <dialog id="modal" aria-labelledby="modal-title"><div id="dialog-content"></div></dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
