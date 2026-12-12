@@ -1,9 +1,7 @@
 import { assets, button as makeButton, el, intervals, notify } from './ui.js'
-import { layouts, layoutSettings, shareMarkets } from './multichart-model.js'
+import { layouts, shareMarkets } from './multichart-model.js'
 import { createPane, showReading } from './multichart-pane.js'
 import './multichart.css'
-
-const storageKey = 'openchart.multichart.v1'
 
 function layoutDialog(apply) {
   const dialog = el('dialog', 'mc-dialog')
@@ -57,25 +55,19 @@ function layoutDialog(apply) {
   return dialog
 }
 
-export function createMultichart({ button, watchMarket, selectMarket }) {
+export function createMultichart({ button, watchMarket, selectMarket, workspace, persist }) {
   const wrap = document.querySelector('#chart-host').closest('.chart-canvas-wrap')
   const inspector = document.getElementById('inspector-panel')
   const mainReading = el('div', 'mc-reading mc-primary')
   mainReading.hidden = true
   const panes = []
   const watch = shareMarkets(watchMarket)
-  let primary, pending, hover, saved
+  let primary, pending, hover
   let disposed = false
-  try {
-    saved = JSON.parse(localStorage.getItem(storageKey))
-  } catch { /* Use defaults when storage is unavailable. */ }
-  let settings = layoutSettings(saved)
+  let settings = workspace.layout
   function save() {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(settings))
-    } catch {
-      if (document.getElementById('toast')) notify('多图布局仅在本次会话中保留')
-    }
+    workspace.layout = settings
+    persist()
   }
 
   // The main chart owns its crosshair and pinned selection. Observe the same UTC
@@ -164,7 +156,6 @@ export function createMultichart({ button, watchMarket, selectMarket }) {
   function update(frame) {
     if (disposed || !frame?.candles?.length || !Object.hasOwn(assets, frame.symbol) ||
         !Object.hasOwn(intervals, frame.interval)) return
-    if (!primary) settings = layoutSettings({ ...settings, panes: saved?.panes }, frame)
     // Do not replace the secondary selection until the main market really changes.
     if (pending) {
       const { index, symbol, interval, previous } = pending
@@ -195,19 +186,24 @@ export function createMultichart({ button, watchMarket, selectMarket }) {
   }
   button.setAttribute('aria-haspopup', 'dialog')
   button.addEventListener('click', open)
+  function reset() {
+    clearSwap()
+    observer.disconnect()
+    while (panes.length) panes.pop().destroy()
+    mainReading.remove()
+    delete wrap.dataset.multichart
+    wrap.scrollTop = 0
+    primary = hover = null
+    settings = workspace.layout
+  }
   function destroy() {
     if (disposed) return
     disposed = true
-    clearSwap()
-    observer.disconnect()
+    reset()
     button.removeEventListener('click', open)
     button.removeAttribute('aria-haspopup')
     dialog.close()
     dialog.remove()
-    while (panes.length) panes.pop().destroy()
-    mainReading.remove()
-    delete wrap.dataset.multichart
-    primary = hover = null
   }
-  return { open, update, destroy }
+  return { open, update, reset, destroy }
 }

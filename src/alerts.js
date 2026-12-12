@@ -7,8 +7,8 @@ const reading = value => Number.isFinite(value) ? number.format(value) : '—'
 const marketLabel = m => m.symbol + '/USDT · ' + periodName[m.interval] + ' · ' + m.exchange
 const utc = millis => new Date(millis).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 
-export function createAlerts({ button, notify }) {
-  const book = createAlertBook()
+export function createAlerts({ button, notify, currentWorkspace }) {
+  const book = createAlertBook(undefined, currentWorkspace)
   const entryTitle = button.title || '条件提醒'
   const dialog = el('dialog', 'alerts-dialog')
   dialog.id = 'alerts-dialog'

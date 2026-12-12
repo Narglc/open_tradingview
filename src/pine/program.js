@@ -1,6 +1,11 @@
 import { aliases, builtinArgs, constants, sources } from './builtins.js'
 import { parsePine } from './parser.js'
 
+const argumentAliases = new Map([
+  ['ta.bb', { series: 'source' }],
+  ['ta.stoch', { peak: 'high', valley: 'low', period: 'length' }],
+])
+
 export function prepare(source) {
   const program = parsePine(source)
   const functions = new Map(),
@@ -41,7 +46,6 @@ export function prepare(source) {
       if (
         functions.has(s.name) ||
         builtinArgs.has(s.name) ||
-        (program.version === 4 && aliases.has(s.name)) ||
         new Map(s.params.map((k) => [k, null])).size !== s.params.length
       )
         throw Error('重复或冲突的函数定义 ' + s.name)
@@ -73,15 +77,17 @@ export function prepare(source) {
         : (globals.get(n.name) ??
           (constants.has(n.name) ? (n.name.startsWith('color.') ? 'color' : 'constant') : null))
     if (n.kind === 'call') {
-      if (program.version === 4 && aliases.has(n.name)) n.name = aliases.get(n.name)
       const fn = functions.get(n.name)
+      // Legacy aliases are fallbacks. Adding one must not displace a script's own function.
+      if (!fn && program.version === 4 && aliases.has(n.name)) n.name = aliases.get(n.name)
       if (!fn && !builtinArgs.has(n.name)) fail('不支持的函数 ' + n.name)
       if (drawing.has(n.name) && !top) fail(n.name + ' 仅支持全局绘图或声明')
       if (n.name === 'indicator' || n.name === 'study') declarations++
-      if (n.name === 'ta.bb' && n.named.has('series')) {
-        if (n.named.has('source')) fail('重复参数 series')
-        n.named.set('source', n.named.get('series'))
-        n.named.delete('series')
+      for (const [alias, key] of Object.entries(argumentAliases.get(n.name) ?? {})) {
+        if (!n.named.has(alias)) continue
+        if (n.named.has(key)) fail('重复参数 ' + alias)
+        n.named.set(key, n.named.get(alias))
+        n.named.delete(alias)
       }
       if (
         (n.name === 'ta.highest' || n.name === 'ta.lowest') &&
@@ -118,9 +124,11 @@ export function prepare(source) {
             study: ['title'],
             nz: ['source'],
             'ta.stdev': ['source', 'length'],
+            'ta.change': ['source'],
             security: ['symbol', 'resolution', 'expression'],
           }[n.name] ?? (n.name.startsWith('input') ? ['defval'] : positional))
-      if (required.some((k) => !n.named.has(k))) fail('函数实参不完整 ' + n.name)
+      const missing = required.filter((k) => !n.named.has(k))
+      if (missing.length) fail(`函数实参不完整 ${n.name}，缺少 ${missing.join('、')}`)
       if (n.name === 'input' || n.name.startsWith('input.')) {
         if (!inputId || inputIds.has(inputId) || !top) fail('input 必须直接赋给唯一的全局变量')
         for (const [key, arg] of n.named) {

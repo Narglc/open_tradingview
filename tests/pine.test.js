@@ -500,8 +500,9 @@ test('unsupported syntax, history, MTF data and drawings fail explicitly', async
   assert.ok(empty.plots.every((p) => p.values.length === 0))
 })
 
-// An optional directory of original sources allows comparisons against a specific publication.
-for (const ex of pineExamples) {
+// Only examples based on a specific publication have external reference scripts.
+for (const id of ['range', 'ut', 'qqe']) {
+  const ex = pineExamples.find((example) => example.id === id)
   test(
     'public original ' + ex.id + ' computes the same plots and signals',
     { skip: !process.env.PINE_FIXTURE_DIR && 'set PINE_FIXTURE_DIR to compare original sources' },

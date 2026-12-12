@@ -208,3 +208,22 @@ test('only the most recent 100 triggers are retained across reloads', () => {
   assert.equal(restored.history.at(-1).time, 11 * 300)
   assert.equal(restored.history[0].time, 110 * 300)
 })
+test('same-named plots in another workspace never inherit a rule on reload, price rules remain shared', () => {
+  const store = storage()
+  let active = 'default'
+  const before = createAlertBook(store, () => active)
+  before.update(market([95]), [line('one', [102])])
+  before.add({ ...rule, right: [...before.sources.keys()][1] })
+  before.add(rule)
+  active = 'another'
+  const after = createAlertBook(store, () => active)
+  after.update(market([95]), [line('two', [96])])
+  const fired = after.update(market([105]), [line('two', [96])])
+  assert.deepEqual(fired.map(e => e.right), [100])
+  const indicator = after.rules.find(r => typeof r.right === 'object')
+  assert.equal(after.status(indicator), '等待切回工作区')
+  active = 'default'
+  after.update(null)
+  after.update(market([101], 1), [line('one', [102])])
+  assert.deepEqual(after.update(market([103], 1), [line('one', [102])]).map(e => e.right), [102])
+})

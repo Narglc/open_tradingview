@@ -69,7 +69,13 @@ function readFrame(frame, studies) {
   return { market, sources }
 }
 
-export function createAlertBook(storage) {
+export function createAlertBook(storage, currentWorkspace = () => 'default') {
+  // Curves with the same title in two workspaces can have different source
+  // code or parameters. Pre-workspace indicator rules belong to the default.
+  function inScope(rule) {
+    return (rule.left.key === 'price' && finite(rule.right)) ||
+      (rule.workspaceId ?? 'default') === currentWorkspace()
+  }
   const samples = new Map()
   const pending = new Set()
   const book = {
@@ -119,8 +125,9 @@ export function createAlertBook(storage) {
       symbol, interval, exchange, condition, frequency, paused: false,
       left: reference(left), right: reference(right),
     }
+    if (left !== 'price' || !finite(right)) rule.workspaceId = currentWorkspace()
     if (!validRule(rule)) throw Error('提醒条件无效')
-    if (book.rules.some(r => sameMarket(r, rule) && r.condition === condition && r.frequency === frequency &&
+    if (book.rules.some(r => inScope(r) && sameMarket(r, rule) && r.condition === condition && r.frequency === frequency &&
       r.left.key === left && r.left.signature === rule.left.signature &&
       (finite(right) ? right === r.right : r.right.key === right && r.right.signature === rule.right.signature)))
       throw Error('该提醒已存在')
@@ -160,6 +167,7 @@ export function createAlertBook(storage) {
   }
   function status(rule) {
     if (rule.paused) return '已暂停'
+    if (!inScope(rule)) return '等待切回工作区'
     if (!sameMarket(rule, book.market)) return '等待切回'
     if (!source(rule.left) || (!finite(rule.right) && !source(rule.right))) return '曲线不可用'
     if (book.market.mode !== 'live') return '等待实时行情'
@@ -171,7 +179,7 @@ export function createAlertBook(storage) {
     const time = market?.[frequency]
     const left = source(rule.left)?.[frequency]
     const right = finite(rule.right) ? rule.right : source(rule.right)?.[frequency]
-    if (rule.paused || !sameMarket(rule, market) || market.mode !== 'live' ||
+    if (rule.paused || !inScope(rule) || !sameMarket(rule, market) || market.mode !== 'live' ||
         !finite(time) || !finite(left) || !finite(right)) {
       samples.delete(id)
       return
@@ -209,7 +217,7 @@ export function createAlertBook(storage) {
     Object.assign(book, next)
     const events = []
     for (const rule of book.rules) {
-      if (pending.has(rule.id) && sameMarket(rule, market) && market.mode === 'live')
+      if (pending.has(rule.id) && inScope(rule) && sameMarket(rule, market) && market.mode === 'live')
         rebind(rule)
       const event = observe(rule)
       if (event) events.push(event)

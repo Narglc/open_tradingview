@@ -111,6 +111,14 @@ export function interpret(source, candles, params = {}, context = {}) {
     operations += amount
     if (operations > 30000000) throw Error('Pine 运算量超限，请缩短历史或周期')
   }
+  function reserveHistory(size) {
+    historySize += size
+    if (historySize > 1000000) throw Error('历史缓存超限')
+  }
+  function newWindow(size) {
+    reserveHistory(size)
+    return []
+  }
   const bool = (x) => {
     if (x == null) return p.version === 6 ? false : null
     if (typeof x === 'boolean') return x
@@ -127,8 +135,7 @@ export function interpret(source, candles, params = {}, context = {}) {
     if (!size) return
     let h = f.history.get(key)
     if (!h) {
-      historySize += size
-      if (historySize > 1000000) throw Error('历史缓存超限')
+      reserveHistory(size)
       h = { data: Array(size), count: 0 }
       f.history.set(key, h)
     }
@@ -219,19 +226,17 @@ export function interpret(source, candles, params = {}, context = {}) {
       }
       active.add(fn)
       for (const param of fn.params) state.frame.values.set(param, v[param])
+      const callLine = line
       const value = block(fn.body, state.frame)
       commit(state.frame)
       active.delete(fn)
+      line = callLine
       return value
     }
     if (drawing.has(name)) return draw(name, state, v, result, i, candles)
-    if (name.startsWith('ta.')) {
-      if (
-        !Object.hasOwn(v, name === 'ta.atr' ? 'length' : name.startsWith('ta.cross') ? 'source2' : 'source')
-      )
-        throw Error(name + ' 缺少参数')
-      return ta(name, state, v, candles[i] ?? { high: 0, low: 0 }, candles[i - 1], charge)
-    }
+    // prepare() validates the required arguments for each signature, including OHLC-only studies.
+    if (name.startsWith('ta.'))
+      return ta(name, state, v, candles[i] ?? { high: 0, low: 0 }, candles[i - 1], charge, newWindow)
     switch (name) {
       case 'color.new':
         return withTransparency(v.color, v.transp)

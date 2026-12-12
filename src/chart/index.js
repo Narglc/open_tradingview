@@ -6,6 +6,7 @@ import { computeBuiltin, UP, DOWN } from './builtins.js'
 import { quotePrecision } from '../ui.js'
 import { createLegend } from './legend.js'
 import { createDrawings } from './drawings.js'
+import { createDrawingEditor } from './drawing-editor.js'
 import { drawingPrimitive } from './graphics.js'
 import { exportChartPng } from './snapshot.js'
 import { createStudy, markersFor } from './studies.js'
@@ -92,11 +93,15 @@ export function createTerminalChart(container, callbacks = {}) {
   let priceMarkers
   let paintDrawings = () => {}
   let drawingLayer
+  let editor
   let press = null
   const drawings = createDrawings({
     indexOf: time => timeIndex.get(time),
     repaint: () => paintDrawings(),
-    onState: callbacks.onDrawingState,
+    onState(state) {
+      callbacks.onDrawingState?.(state)
+      editor?.update(state)
+    },
     onStorageError: callbacks.onDrawingStorageError,
   })
 
@@ -108,7 +113,7 @@ export function createTerminalChart(container, callbacks = {}) {
     priceSeries = chart.addSeries(modes[mode], options, 0)
     priceSeries.setSeriesOrder(0)
     priceMarkers = createSeriesMarkers(priceSeries, [])
-    drawingLayer = drawingPrimitive(chart, priceSeries, () => drawings.items)
+    drawingLayer = drawingPrimitive(chart, priceSeries, drawings, (shape, size) => editor?.showAnchors(shape, size))
     drawingLayer.attached = ({ requestUpdate }) => { paintDrawings = requestUpdate }
     priceSeries.attachPrimitive(drawingLayer)
   }
@@ -230,9 +235,20 @@ export function createTerminalChart(container, callbacks = {}) {
   }
   // The library coalesces rapid clicks before testing their distance. Read
   // distinct pointer releases here so two distant taps always place two points.
-  function mainPlotPoint(event) {
+  function plotPosition(event) {
     const pane = mainPane.getHTMLElement()
-    if (event.target.tagName !== 'CANVAS' || !pane?.contains(event.target)) return null
+    if (!pane) return null
+    const bounds = pane.getBoundingClientRect()
+    const x = event.clientX - bounds.left - chart.priceScale('left').width()
+    const y = event.clientY - bounds.top
+    const { width, height } = chart.paneSize(0)
+    return x < 0 || x >= width || y < 0 || y >= height ? null : { x, y }
+  }
+  function candlePoint(point) {
+    return point && pointAt({ paneIndex: 0, point, time: scale.coordinateToTime(point.x) })
+  }
+  function mainPlotPosition(event) {
+    if (event.target.tagName !== 'CANVAS' || !mainPane.getHTMLElement()?.contains(event.target)) return null
     // Legend text lets pointer events through to allow panning underneath it.
     const legend = groups.find(group => group.pane === mainPane)?.element
     if (legend?.style.visibility === 'visible') {
@@ -241,16 +257,11 @@ export function createTerminalChart(container, callbacks = {}) {
         if (event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom) return null
       }
     }
-    const bounds = pane.getBoundingClientRect()
-    const x = event.clientX - bounds.left - chart.priceScale('left').width()
-    const y = event.clientY - bounds.top
-    const { width, height } = chart.paneSize(0)
-    if (x < 0 || x >= width || y < 0 || y >= height) return null
-    return pointAt({ paneIndex: 0, point: { x, y }, time: scale.coordinateToTime(x) })
+    return plotPosition(event)
   }
   function pointerDown(event) {
     press = null
-    if ((drawings.active || callbacks.onInspectBar) && event.isPrimary && event.button === 0 && mainPlotPoint(event)) {
+    if (event.isPrimary && event.button === 0 && mainPlotPosition(event)) {
       press = { id: event.pointerId, x: event.clientX, y: event.clientY }
     }
   }
@@ -263,12 +274,20 @@ export function createTerminalChart(container, callbacks = {}) {
     checkDrag(event)
     if (press?.id !== event.pointerId) return
     press = null
-    const point = mainPlotPoint(event)
+    const position = mainPlotPosition(event)
+    if (!position) return
+    if (!drawings.active) {
+      const hit = drawingLayer.findDrawing(position.x, position.y, event.pointerType === 'touch' ? 10 : 6)
+      editor.pick(hit)
+      if (hit) return
+    }
+    const point = candlePoint(position)
     if (!point) return
     if (drawings.active) drawings.click(point)
     else callbacks.onInspectBar?.(timeIndex.get(point.time))
   }
   const input = new AbortController()
+  editor = createDrawingEditor(root, chart, drawings, event => candlePoint(plotPosition(event)), input.signal)
   const interruptGesture = callbacks.onHistoryEdge
     ? watchHistoryEdges(canvas, scale, () => candles, callbacks.onHistoryEdge, input.signal)
     : null
@@ -286,11 +305,17 @@ export function createTerminalChart(container, callbacks = {}) {
 
   function setTool(next = 'cursor') {
     press = null
-    if (!disposed) root.classList.toggle('otv-chart-tools', drawings.setTool(next) !== 'crosshair')
+    if (disposed) return
+    editor.dismiss()
+    root.classList.toggle('otv-chart-tools', drawings.setTool(next) !== 'crosshair')
   }
   function undoDrawing() {
     press = null
     if (!disposed) drawings.undo()
+  }
+  function redoDrawing() {
+    press = null
+    if (!disposed) drawings.redo()
   }
   function clearDrawings() {
     press = null
@@ -501,5 +526,5 @@ export function createTerminalChart(container, callbacks = {}) {
     timeIndex.clear()
   }
 
-  return { setData, fit, reset, zoom, focusTime, getViewTime, setReadout, destroy, setMode, setTool, undoDrawing, clearDrawings, exportPng, setVisibleBars }
+  return { setData, fit, reset, zoom, focusTime, getViewTime, setReadout, destroy, setMode, setTool, undoDrawing, redoDrawing, clearDrawings, exportPng, setVisibleBars }
 }

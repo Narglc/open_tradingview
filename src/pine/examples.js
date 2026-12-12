@@ -115,4 +115,22 @@ plot(isUp ? slow : na, "QQE Up Signal", #00c3ff, style=plot.style_columns)
 plot(isDown ? slow : na, "QQE Down Signal", #ff0062, style=plot.style_columns)
 hline(0, "Zero Line", color.white, linestyle=hline.style_dotted)`,
   },
+  {
+    id: 'supertrend',
+    name: 'Supertrend',
+    url: 'https://www.tradingview.com/support/solutions/43000634738-supertrend/',
+    author: 'OpenChart 原创',
+    source: `//@version=6
+// OpenChart 原创示例。收盘价突破跟踪线时切换方向，触及线时维持原方向。
+indicator("Supertrend", overlay=true)
+atrPeriod = input.int(10, "ATR 周期", minval=1, maxval=5000)
+factor = input.float(3.0, "ATR 倍数", minval=0.1, step=0.1)
+showTurns = input.bool(true, "显示反转标记")
+
+[trail, direction] = ta.supertrend(factor, atrPeriod)
+turn = ta.change(direction)
+plot(trail, "Supertrend", direction < 0 ? color.teal : color.red, linewidth=2)
+plotshape(showTurns and turn < 0, "转多", shape.triangleup, location.belowbar, color.teal, text="转多")
+plotshape(showTurns and turn > 0, "转空", shape.triangledown, location.abovebar, color.red, text="转空")`,
+  },
 ]

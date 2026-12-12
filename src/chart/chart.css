@@ -9,7 +9,68 @@
   background: #10141c;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-.otv-chart-canvas { position: absolute; inset: 0; touch-action: none; }
+.otv-chart-canvas { position: absolute; inset: 0; touch-action: none; isolation: isolate; }
+.otv-drawing-handles { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
+.otv-drawing-anchor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 20px;
+  height: 20px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.otv-drawing-anchor::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  background: #10141c;
+  border: 2px solid #83beff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #10141c;
+}
+.otv-drawing-anchor:hover::after { background: #83beff; }
+.otv-drawing-toolbar {
+  position: absolute;
+  z-index: 3;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  max-width: calc(100% - 10px);
+  padding: 4px;
+  border: 1px solid #3d4b63;
+  border-radius: 8px;
+  box-shadow: 0 4px 14px #0006;
+  background: #1c2636;
+  color: #d5e1f5;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  align-items: center;
+  gap: 2px;
+}
+.otv-drawing-toolbar:not([hidden]) { display: flex; }
+.otv-drawing-toolbar span { padding: 0 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.otv-drawing-toolbar :is(button, input) {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.otv-drawing-toolbar button:not([hidden]) { display: grid; place-items: center; }
+.otv-drawing-toolbar button:disabled { cursor: default; opacity: 0.38; }
+.otv-drawing-toolbar :is(button:enabled, input):is(:hover, :focus-visible) { background: #36445a; }
+.otv-drawing-toolbar svg { width: 17px; height: 17px; }
+.otv-drawing-redo svg { transform: scaleX(-1); }
+.otv-drawing-toolbar .otv-drawing-delete { color: #ff919e; }
+.otv-drawing-toolbar input::-webkit-color-swatch { border: 1px solid #fff4; border-radius: 4px; }
 .otv-chart-pin {
   position: absolute;
   z-index: 1;

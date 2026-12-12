@@ -1,4 +1,5 @@
 const paths = {
+  edit: '<path d="m14 6 4 4M5 15 16.5 3.5a2.8 2.8 0 0 1 4 4L9 19l-6 2z"/>',
   bell: '<path d="M5.5 10a6.5 6.5 0 0 1 13 0c0 4 1 5 2 7H3.5c1-2 2-3 2-7M10 20a2.5 2.5 0 0 0 4 0M12 2v1"/>',
   grid: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h18"/>',
   rectangle: '<path d="M7 5h13v10M4 9v10h13"/><rect x="2" y="3" width="5" height="5" rx="1"/><rect x="17" y="16" width="5" height="5" rx="1"/>',

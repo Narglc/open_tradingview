@@ -1,4 +1,4 @@
-import { measurementLabels } from './drawings.js'
+import { anchorIndices, drawingColor, measurementLabels } from './drawings.js'
 
 // Both primitives draw in the chart's CSS-pixel coordinate space. The library
 // supplies the current pixel ratio and clips each primitive to its own pane.
@@ -94,7 +94,7 @@ const retracements = [
   [61.8, '#52c6bb'], [78.6, '#79a7ff'], [100, '#a8b5ca'],
 ]
 
-function fib(ctx, size, series, item, x, y, x2, y2) {
+function fib(ctx, size, series, item, x, y, x2, y2, levels) {
   const left = Math.max(0, Math.min(x, x2)), right = Math.min(size.width, Math.max(x, x2))
   if (right < left) return
   const formatter = series.priceFormatter()
@@ -102,10 +102,10 @@ function fib(ctx, size, series, item, x, y, x2, y2) {
   ctx.font = '11px Inter, system-ui, sans-serif'
   ctx.textBaseline = 'middle'
   let previous = y2
-  for (const [percent, color] of retracements) {
+  for (const [i, [, fallback]] of retracements.entries()) {
     // Zero is the end of the move, regardless of which way it was drawn.
-    const ratio = percent / 100
-    const level = y2 + (y - y2) * ratio
+    const level = levels[i][1]
+    const color = item.color ?? fallback
     ctx.fillStyle = color + '18'
     ctx.fillRect(left, previous, right - left, level - previous)
     previous = level
@@ -114,9 +114,9 @@ function fib(ctx, size, series, item, x, y, x2, y2) {
   }
   // Keep every line but skip overlapping labels, reserving space for the starting price.
   let lastLabel = -Infinity
-  for (const [percent, color] of retracements) {
+  for (const [i, [percent, color]] of retracements.entries()) {
     const ratio = percent / 100
-    const level = y2 + (y - y2) * ratio
+    const level = levels[i][1]
     if (level < 0 || level > size.height || Math.abs(level - lastLabel) < 16) continue
     if (percent > 0 && percent < 100 && Math.abs(level - y) < 16) continue
     lastLabel = level
@@ -126,32 +126,38 @@ function fib(ctx, size, series, item, x, y, x2, y2) {
     const labelX = Math.max(4, Math.min(left + 8, size.width - width - 4))
     ctx.fillStyle = '#141d2b'
     ctx.fillRect(labelX - 3, level - 7, width + 6, 14)
-    ctx.fillStyle = color
+    ctx.fillStyle = item.color ?? color
     ctx.fillText(label, labelX, level)
   }
 }
 
-function channel(ctx, x, y, x2, y2, x3, y3) {
+function channelLines(x, y, x2, y2, x3, y3) {
   const dx = x2 - x, dy = y2 - y
-  if (!dx && !dy) return
+  if (!dx && !dy) return []
   // Extend both rails to include the third anchor. Use the price axis for a vertical baseline.
   const t = dx ? (x3 - x) / dx : (y3 - y) / dy
   const offsetX = x3 - (x + dx * t), offsetY = y3 - (y + dy * t)
   const from = Math.min(0, t), to = Math.max(1, t)
   const ax = x + from * dx, ay = y + from * dy
   const bx = x + to * dx, by = y + to * dy
-  ctx.fillStyle = 'rgba(82, 198, 187, 0.12)'
+  return [0, 1, 0.5].map(n => [ax + n * offsetX, ay + n * offsetY, bx + n * offsetX, by + n * offsetY])
+}
+
+function channel(ctx, lines, x3, y3) {
+  if (!lines.length) return
+  const [[ax, ay, bx, by], [cx, cy, dx, dy]] = lines
+  ctx.fillStyle = ctx.strokeStyle + '1f'
   ctx.beginPath()
   ctx.moveTo(ax, ay)
   ctx.lineTo(bx, by)
-  ctx.lineTo(bx + offsetX, by + offsetY)
-  ctx.lineTo(ax + offsetX, ay + offsetY)
+  ctx.lineTo(dx, dy)
+  ctx.lineTo(cx, cy)
   ctx.fill()
-  line(ctx, ax, ay, bx, by)
-  line(ctx, ax + offsetX, ay + offsetY, bx + offsetX, by + offsetY)
+  line(ctx, ...lines[0])
+  line(ctx, ...lines[1])
   ctx.setLineDash([5, 4])
   ctx.lineWidth = 1
-  line(ctx, ax + offsetX / 2, ay + offsetY / 2, bx + offsetX / 2, by + offsetY / 2)
+  line(ctx, ...lines[2])
   ctx.setLineDash([])
   dot(ctx, x3, y3, '#10141c')
 }
@@ -162,9 +168,8 @@ function measure(ctx, size, x, y, x2, y2, item, bars) {
   if (right < 0 || left > size.width || bottom < 0 || top > size.height) return
 
   const rising = item.end.price >= item.start.price
-  const color = rising ? '#69d9bc' : '#ff919e'
-  ctx.strokeStyle = color
-  ctx.fillStyle = rising ? 'rgba(52, 192, 151, 0.20)' : 'rgba(235, 100, 123, 0.20)'
+  const color = ctx.strokeStyle
+  ctx.fillStyle = item.color ? color + '33' : rising ? 'rgba(52, 192, 151, 0.20)' : 'rgba(235, 100, 123, 0.20)'
   ctx.fillRect(left, top, right - left, bottom - top)
   ctx.strokeRect(left, top, right - left, bottom - top)
   ctx.setLineDash([4, 3])
@@ -191,61 +196,95 @@ function measure(ctx, size, x, y, x2, y2, item, bars) {
   labels.forEach((label, i) => ctx.fillText(label, boxX + width / 2, boxY + 10 + 16 * i, width - 10))
 }
 
-export function drawingPrimitive(chart, series, getLines) {
-  return primitive((ctx, size) => {
-    const scale = chart.timeScale()
-    for (const item of getLines()) {
-      const { type, start, end } = item
-      const y = series.priceToCoordinate(start.price)
-      if (y == null) continue
-      ctx.strokeStyle = '#e7aa65'
+// Hit-test the same finite segments that are painted, leaving the shaded
+// interiors free for inspecting candles. All coordinates are CSS pixels.
+function project(item, scale, series, width) {
+  const { type, start, end, third } = item
+  const y = series.priceToCoordinate(start.price)
+  if (y == null) return null
+  const positions = anchorIndices(item, time => scale.timeToIndex(time))
+  if (type === 'horizontal') {
+    const x = positions && scale.logicalToCoordinate(positions.start)
+    return { start: [x != null && x >= 0 && x < width ? x : width / 2, y], lines: [[0, y, width, y]] }
+  }
+  if (!positions) return null
+  const x = scale.logicalToCoordinate(positions.start)
+  if (x == null) return null
+  const shape = { start: [x, y], lines: [] }
+  if (!end) return shape
+  const x2 = scale.logicalToCoordinate(positions.end)
+  const y2 = series.priceToCoordinate(end.price)
+  if (x2 == null || y2 == null) return null
+  shape.end = [x2, y2]
+  shape.bars = positions.end - positions.start
+  if (type === 'rectangle' || type === 'measure') {
+    shape.lines = [[x, y, x2, y], [x2, y, x2, y2], [x2, y2, x, y2], [x, y2, x, y]]
+    if (type === 'measure') shape.lines.push([x, y, x2, y2])
+  } else if (type === 'fib') {
+    shape.lines = retracements.map(([percent]) => {
+      const level = y2 + (y - y2) * (percent / 100)
+      return [x, level, x2, level]
+    })
+  } else if (type === 'channel' && third) {
+    const x3 = scale.logicalToCoordinate(positions.third), y3 = series.priceToCoordinate(third.price)
+    if (x3 == null || y3 == null) return null
+    shape.third = [x3, y3]
+    shape.lines = channelLines(x, y, x2, y2, x3, y3)
+  } else shape.lines = [[x, y, x2, y2]]
+  return shape
+}
+
+function nearSegment(x, y, [ax, ay, bx, by], tolerance) {
+  const dx = bx - ax, dy = by - ay
+  const t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)
+  const ratio = Math.max(0, Math.min(1, t))
+  return Math.hypot(x - ax - ratio * dx, y - ay - ratio * dy) <= tolerance
+}
+
+export function drawingPrimitive(chart, series, drawings, showAnchors) {
+  const scale = chart.timeScale()
+  const layer = primitive((ctx, size) => {
+    let selected = null
+    for (const item of drawings.items) {
+      const shape = project(item, scale, series, size.width)
+      if (!shape) continue
+      if (item.id && item.id === drawings.selection?.id) selected = shape
+      const { type } = item
+      const [x, y] = shape.start
+      ctx.strokeStyle = drawingColor(item)
       ctx.lineWidth = 1.5
-      if (type === 'horizontal') {
-        line(ctx, 0, y, size.width, y)
+      if (type === 'horizontal' || (type === 'trend' && shape.end)) {
+        line(ctx, ...shape.lines[0])
         continue
       }
-      const first = scale.timeToIndex(start.time)
-      if (!end) {
-        const x = first == null ? null : scale.logicalToCoordinate(first)
-        if (x != null) dot(ctx, x, y, '#10141c')
+      if (!shape.end) {
+        dot(ctx, x, y, '#10141c')
         continue
       }
-      const last = scale.timeToIndex(end.time)
-      const third = type === 'channel' && item.third ? scale.timeToIndex(item.third.time) : null
-      if (first == null && last == null && third == null) continue
-      // Reconstruct evicted anchors from signed candle counts, including across time gaps.
-      const origin = first ?? (last != null ? last - item.bars : third - item.thirdBars)
-      const bars = last != null ? last - origin : item.bars
-      const x = scale.logicalToCoordinate(origin)
-      const x2 = scale.logicalToCoordinate(origin + bars)
-      const y2 = series.priceToCoordinate(end.price)
-      if (x == null || x2 == null || y2 == null) continue
+      const [x2, y2] = shape.end
       if (type === 'measure') {
-        measure(ctx, size, x, y, x2, y2, item, bars)
-        continue
-      }
-      if (type === 'trend') {
-        line(ctx, x, y, x2, y2)
+        measure(ctx, size, x, y, x2, y2, item, shape.bars)
         continue
       }
       if (type === 'rectangle') {
-        ctx.strokeStyle = '#79a7ff'
-        ctx.fillStyle = 'rgba(121, 167, 255, 0.13)'
+        ctx.fillStyle = ctx.strokeStyle + '21'
         ctx.fillRect(x, y, x2 - x, y2 - y)
         ctx.strokeRect(x, y, x2 - x, y2 - y)
       } else if (type === 'fib') {
-        fib(ctx, size, series, item, x, y, x2, y2)
+        fib(ctx, size, series, item, x, y, x2, y2, shape.lines)
       } else if (type === 'channel') {
-        ctx.strokeStyle = '#52c6bb'
-        if (!item.third) line(ctx, x, y, x2, y2)
-        else {
-          const x3 = scale.logicalToCoordinate(third ?? origin + item.thirdBars)
-          const y3 = series.priceToCoordinate(item.third.price)
-          if (x3 != null && y3 != null) channel(ctx, x, y, x2, y2, x3, y3)
-        }
+        if (!shape.third) line(ctx, x, y, x2, y2)
+        else channel(ctx, shape.lines, ...shape.third)
       }
       dot(ctx, x, y, '#10141c')
       dot(ctx, x2, y2, '#10141c')
     }
+    showAnchors(selected, size)
   }, 'top')
+  layer.findDrawing = (x, y, tolerance) => {
+    const { width } = chart.paneSize(0)
+    return drawings.items.findLast(item =>
+      project(item, scale, series, width)?.lines.some(segment => nearSegment(x, y, segment, tolerance)))
+  }
+  return layer
 }

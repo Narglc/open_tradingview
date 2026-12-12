@@ -8,7 +8,8 @@ import { createInspector } from './inspector.js'
 import { createStudyManager } from './study-manager.js'
 import { barTime, createHistoryView } from './history.js'
 import { $, assets, el, icon, intervals, notify, periodName } from './ui.js'
-import { workspace, persist } from './workspace.js'
+import { createProfileDialog } from './profile-dialog.js'
+import { workspace, persist, profiles } from './workspace.js'
 import { createQuotePanel } from './quote-panel.js'
 import { createAlerts } from './alerts.js'
 import { createMultichart } from './multichart.js'
@@ -32,8 +33,8 @@ const inspector = createInspector($('inspector-panel'), bar => {
 const { showOHLC, renderWatch, renderInstrument, renderQuotes, feed, showDataTime, updateQuotes, quotesHealthy } = createQuotePanel({
   workspace, getMarket: () => market, selectedBar: () => inspector.selectedBar, selectSymbol,
 })
-const alerts = createAlerts({ button: $('alerts-button'), notify })
-const layout = createMultichart({ button: $('layout-button'), watchMarket, selectMarket })
+const alerts = createAlerts({ button: $('alerts-button'), notify, currentWorkspace: () => profiles.current.id })
+const layout = createMultichart({ button: $('layout-button'), watchMarket, selectMarket, workspace, persist })
 let drawingState = { canUndo: false, canClear: false }
 let renderedFrame = null
 let pendingFocus = null
@@ -116,7 +117,7 @@ function draw(frame, studies) {
   showOHLC()
   updateDrawingButtons()
 }
-async function redraw() {
+async function redraw(allowProgress = false) {
   if (!market) return
   const frame = chartFrame()
   const revision = candleRevision
@@ -124,7 +125,7 @@ async function redraw() {
   exportReady = false
   updateExportButton()
   const chartKey = frame.symbol + ':' + frame.interval
-  const current = () => version === paintVersion && revision === candleRevision
+  const current = () => version === paintVersion && (allowProgress || revision === candleRevision)
   const preview = chartKey === lastChartKey ? null : immediate => {
     draw(frame, immediate)
     lastChartKey = chartKey
@@ -134,8 +135,10 @@ async function redraw() {
   const { studies, failed } = result
   draw(frame, studies)
   if (!frame.historical) {
-    liveStudies = studies
-    alerts.update(market, studies)
+    if (revision === candleRevision) {
+      liveStudies = studies
+      alerts.update(market, studies)
+    }
   } else updateLiveAlerts()
   lastChartKey = chartKey
   const warning = $('study-errors')
@@ -195,6 +198,28 @@ function markCached() {
   renderQuotes()
   showDataTime('最近有效 K 线', market.candlesAsOf ?? market.asOf)
 }
+// A busy Pine script can take longer than the interval between ticks. Finish
+// the current chart, then draw the newest complete window. User actions and
+// alert monitoring keep their own revision checks and bypass this coalescing.
+let renderingMarket
+function renderMarket() {
+  const combine = !historyView.bars && !$('alerts-dialog').open && !Number($('alerts-button').dataset.count)
+  if (combine && renderingMarket) {
+    renderingMarket.pending = true
+    return
+  }
+  const batch = renderingMarket = combine ? { pending: false } : null
+  const version = marketVersion
+  redraw(combine).catch(err => {
+    if (marketVersion !== version) return
+    $('chart-message').textContent = err.message
+    $('chart-message').hidden = false
+  }).finally(() => {
+    if (!batch || renderingMarket !== batch) return
+    renderingMarket = null
+    if (batch.pending && !historyView.bars) renderMarket()
+  })
+}
 function acceptFrame(frame) {
   if (frame.symbol !== workspace.symbol || frame.interval !== workspace.interval || !frame.candles?.length)
     return
@@ -228,11 +253,7 @@ function acceptFrame(frame) {
     if (historyView.bars) updateLiveAlerts()
     else if (renderedFrame) alerts.update(frame, liveStudies)
   }
-  if (updateChart)
-    redraw().catch((err) => {
-      $('chart-message').textContent = err.message
-      $('chart-message').hidden = false
-    })
+  if (updateChart) renderMarket()
 }
 function connectMarket(initial) {
   stopFeed = watchMarket({
@@ -249,6 +270,7 @@ function connectMarket(initial) {
   })
 }
 function startMarketChange() {
+  renderingMarket = null
   marketVersion++
   stopFeed?.()
   alertRevision++
@@ -410,6 +432,17 @@ function setMode(mode) {
 }
 $('chart-mode').hidden = false
 setMode(workspace.mode)
+const profileDialog = createProfileDialog($('profile-button'), profiles, () => {
+  layout.reset()
+  studyManager.reset()
+  lastChartKey = ''
+  setTool('crosshair')
+  setMode(workspace.mode)
+  setDetailTab(workspace.detailTab, false)
+  loadMarket()
+  pendingFocus = 'latest'
+  $('save-state').lastChild.textContent = '本地工作区'
+})
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-act]')
   if (!button) return
@@ -546,6 +579,7 @@ document.addEventListener('keydown', (event) => {
     p: () => dialogs.pine(),
     a: () => $('alerts-button').click(),
     l: () => layout.open(),
+    w: profileDialog.open,
     '?': dialogs.help,
     Escape: () => {
       setTool('crosshair')

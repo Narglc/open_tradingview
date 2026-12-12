@@ -16,7 +16,7 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
   function studyInputId(study) {
     return study.kind === 'pine' ? study.source : study.builtin
   }
-  async function calculate(study, frame, revision) {
+  async function calculate(study, frame, revision, current) {
     const saved = results.get(study.id)
     const params = JSON.stringify(study.params || {})
     const input = studyInputId(study)
@@ -25,7 +25,7 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
     if (study.kind === 'pine') {
       return runPine(study.source, frame.candles, study.params || {}, {
         symbol: frame.symbol, interval: frame.interval, exchange: frame.exchange,
-      })
+      }, current)
     }
     return computeBuiltin(study.builtin, study.params || {}, frame.candles)
   }
@@ -46,7 +46,7 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
 
   async function evaluate(frame, revision, current, preview) {
     const specs = [...workspace.studies]
-    const jobs = specs.map(s => calculate(s, frame, revision))
+    const jobs = specs.map(s => calculate(s, frame, revision, current))
     const complete = Promise.allSettled(jobs)
     if (preview && specs.some(s => s.kind === 'pine')) {
       // Draw candles while the workers run. A bad saved study must not block the chart.
@@ -235,5 +235,10 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
     applyTemplate: t => applyStudies(t.studies),
     undoTemplate: () => workspace.previousStudies && applyStudies(workspace.previousStudies, true),
   }
-  return { evaluate, liveReadings, actions }
+  function reset() {
+    studyGeneration++
+    results.clear()
+    errors.clear()
+  }
+  return { evaluate, liveReadings, actions, reset }
 }
