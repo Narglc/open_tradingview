@@ -1,5 +1,6 @@
 const legacyPrefix = 'openchart.drawings.v1.'
 const storagePrefix = 'openchart.drawings.v2.'
+const tools = ['horizontal', 'trend', 'measure', 'rectangle', 'fib', 'channel']
 const signedPrice = new Intl.NumberFormat('en-US', { signDisplay: 'exceptZero', maximumSignificantDigits: 6 })
 const signedPercent = new Intl.NumberFormat('en-US', {
   signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2,
@@ -18,9 +19,10 @@ function validPoint(point) {
 }
 
 function validDrawing(item) {
-  if (!validPoint(item?.start)) return false
+  if (!validPoint(item?.start) || !tools.includes(item.type)) return false
   if (item.type === 'horizontal') return true
-  return (item.type === 'trend' || item.type === 'measure') && validPoint(item.end) && Number.isSafeInteger(item.bars)
+  if (!validPoint(item.end) || !Number.isSafeInteger(item.bars)) return false
+  return item.type !== 'channel' || (validPoint(item.third) && Number.isSafeInteger(item.thirdBars))
 }
 
 function parse(raw) {
@@ -113,7 +115,9 @@ function createDrawingStore(getStorage, onError) {
 export function createDrawings({ indexOf, repaint, onState, onStorageError, getStorage = () => localStorage }) {
   let key
   let saved = []
+  // Only clicks advance the draft. A hover can disappear without losing the channel baseline.
   let draft = null
+  let preview = null
   let tool = 'crosshair'
   const sync = createDrawingStore(getStorage, onStorageError)
 
@@ -124,25 +128,24 @@ export function createDrawings({ indexOf, repaint, onState, onStorageError, getS
 
   function cancel() {
     if (!draft) return
-    draft = null
+    draft = preview = null
     repaint()
     notify()
   }
 
   function extend(point) {
-    const { start } = draft
-    const bars = indexOf(point.time) - indexOf(start.time)
-    return { type: tool, start, end: point, bars }
+    const bars = indexOf(point.time) - indexOf(draft.start.time)
+    return draft.end ? { ...draft, third: point, thirdBars: bars } : { ...draft, end: point, bars }
   }
 
   notify()
   return {
     get active() { return tool !== 'crosshair' },
     get pending() { return draft !== null },
-    get items() { return draft ? [...saved, draft] : saved },
+    get items() { return draft ? [...saved, preview ? extend(preview) : draft] : saved },
     select(identity) {
       key = identity
-      draft = null
+      draft = preview = null
       saved = sync(key)
       repaint()
       notify()
@@ -154,31 +157,33 @@ export function createDrawings({ indexOf, repaint, onState, onStorageError, getS
       notify()
     },
     setTool(next) {
-      tool = ['horizontal', 'trend', 'measure'].includes(next) ? next : 'crosshair'
+      tool = tools.includes(next) ? next : 'crosshair'
       cancel()
       return tool
     },
     cancel,
     reconcile() {
       if (!draft) return
-      if (indexOf(draft.start.time) === undefined) cancel()
-      else if (draft.end && indexOf(draft.end.time) === undefined) {
-        draft = { type: tool, start: draft.start }
+      if (indexOf(draft.start.time) === undefined || (draft.end && indexOf(draft.end.time) === undefined)) cancel()
+      else if (preview && indexOf(preview.time) === undefined) {
+        preview = null
         repaint()
       }
     },
     move(point) {
       if (!draft) return
-      draft = point ? extend(point) : { type: tool, start: draft.start }
+      preview = point
       repaint()
     },
     click(point) {
-      if (!point || !key || tool === 'crosshair') return
-      if (tool === 'horizontal' || draft) {
-        saved = sync(key, draft ? extend(point) : { type: tool, start: point })
+      if (!validPoint(point) || !key || tool === 'crosshair') return
+      if (tool === 'channel' && draft && !draft.end &&
+          point.time === draft.start.time && point.price === draft.start.price) return
+      preview = null
+      draft = draft ? extend(point) : { type: tool, start: point }
+      if (validDrawing(draft)) {
+        saved = sync(key, draft)
         draft = null
-      } else {
-        draft = { type: tool, start: point }
       }
       repaint()
       notify()
@@ -193,7 +198,7 @@ export function createDrawings({ indexOf, repaint, onState, onStorageError, getS
     clear() {
       if (!saved.length && !draft) return
       saved = sync(key, null, saved)
-      draft = null
+      draft = preview = null
       repaint()
       notify()
     },

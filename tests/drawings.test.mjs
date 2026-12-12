@@ -98,6 +98,109 @@ test('undo cancels the pending endpoint first; tool and market changes discard p
   assert.deepEqual(states.at(-1), { canUndo: false, canClear: false })
 })
 
+test('rectangles and retracements preview, cancel and restore in the same book as existing strokes', () => {
+  const { open, disk, indices } = fixture()
+  const book = open()
+  book.select(market)
+  book.setTool('horizontal')
+  book.click(first)
+  for (const type of ['rectangle', 'fib']) {
+    assert.equal(book.setTool(type), type)
+    book.click(last)
+    book.move(first)
+    assert.deepEqual(book.items.at(-1), { type, start: last, end: first, bars: -2 })
+    book.move(null)
+    assert.deepEqual(book.items.at(-1), { type, start: last })
+    book.undo()
+    assert.equal(book.items.length, disk.size)
+    book.click(last)
+    book.click(first)
+  }
+  const restored = open()
+  restored.select(market)
+  assert.deepEqual(restored.items.map(s => s.type), ['horizontal', 'rectangle', 'fib'])
+  assert.deepEqual(restored.items, book.items)
+  restored.setTool('fib')
+  restored.click(first)
+  restored.move(last)
+  indices.delete(last.time)
+  restored.reconcile()
+  assert.deepEqual(restored.items.at(-1), { type: 'fib', start: first })
+  restored.setTool('cursor')
+  restored.undo()
+  assert.deepEqual(restored.items.map(s => s.type), ['horizontal', 'rectangle'])
+})
+
+test('channel keeps the first two anchors while previewing a third and persists only on the third click', () => {
+  const { open, disk, indices, states } = fixture()
+  const book = open()
+  const third = { time: 180, price: 120 }
+  book.select(market)
+  assert.equal(book.setTool('channel'), 'channel')
+  book.click(last)
+  book.click(last)
+  assert.equal(book.items[0].end, undefined, 'a duplicate tap cannot fix a zero-length baseline')
+  book.move(third)
+  book.click(first)
+  const baseline = { type: 'channel', start: last, end: first, bars: -2 }
+  assert.deepEqual(book.items, [baseline])
+  assert.equal(book.pending, true)
+  book.move(third)
+  const preview = { ...baseline, third, thirdBars: -1 }
+  assert.deepEqual(book.items, [preview])
+  book.move(null)
+  assert.deepEqual(book.items, [baseline])
+  book.move(first)
+  for (const [time, i] of indices) indices.set(time, i + 30)
+  book.reconcile()
+  assert.equal(disk.size, 0)
+  book.click(third)
+  assert.equal(book.pending, false)
+  assert.equal(disk.size, 1)
+  const { id, order, ...channel } = book.items[0]
+  assert.deepEqual(channel, preview)
+  const restored = open()
+  restored.select(market)
+  assert.deepEqual(restored.items, book.items)
+  restored.undo()
+  assert.equal(disk.size, 0)
+  assert.deepEqual(states.at(-1), { canUndo: false, canClear: false })
+})
+
+test('an unfinished channel cannot survive cancellation, eviction of a fixed point or a corrupt stored record', () => {
+  const { open, disk, indices } = fixture()
+  const book = open()
+  book.select(market)
+  const third = { time: 180, price: 117 }
+  const begin = () => {
+    book.setTool('channel')
+    book.click(first)
+    book.click(last)
+    book.move(third)
+    assert.equal(book.pending, true)
+  }
+  for (const stop of [() => book.setTool('crosshair'), book.undo, book.clear, book.cancel, () => book.select(other)]) {
+    begin()
+    stop()
+    assert.deepEqual(book.items, [])
+    assert.equal(disk.size, 0)
+  }
+  book.select(market)
+  begin()
+  indices.delete(third.time)
+  book.reconcile()
+  assert.ok(book.pending && book.items[0].end && !book.items[0].third)
+  indices.delete(last.time)
+  book.reconcile()
+  assert.equal(book.pending, false)
+  const item = { type: 'channel', id: 'bad', order: 1, start: first, end: last, bars: 2 }
+  for (const extra of [{}, { third }, { third: { price: 1 }, thirdBars: 1 }, { third, thirdBars: 0.5 }]) {
+    disk.set('openchart.drawings.v2.' + market + '.bad', JSON.stringify({ ...item, ...extra }))
+    book.select(market)
+    assert.deepEqual(book.items, [])
+  }
+})
+
 test('v1 duplicates get stable distinct IDs, malformed entries are skipped, repeated stale undo targets the same stroke', () => {
   const { open, disk } = fixture()
   const old = { type: 'horizontal', start: first }

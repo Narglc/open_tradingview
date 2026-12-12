@@ -476,6 +476,7 @@ export function createDialogs(api) {
     for (const [tool, label, glyph] of [
       ['crosshair', '十字光标', 'crosshair'], ['trend', '趋势线', 'trend'],
       ['horizontal', '水平线', 'horizontal'], ['measure', '区间测量', 'ruler'],
+      ['rectangle', '矩形', 'rectangle'], ['fib', '斐波那契回撤', 'fib'], ['channel', '平行通道', 'channel'],
     ]) {
       const choose = button(label, () => { close(); api.selectTool(tool) }, 'drawing-choice', glyph)
       choose.append(el('span', '', label))
@@ -532,6 +533,8 @@ export function createDialogs(api) {
       ['添加指标', 'I'],
       ['指标模板', 'T'],
       ['打开 Pine 编辑器', 'P'],
+      ['条件提醒', 'A'],
+      ['多图布局', 'L'],
       ['关闭窗口', 'Esc'],
       ['固定这根 K 线的读数', '单击主图'],
       ['定位到历史日期（UTC）', 'G'],

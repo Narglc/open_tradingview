@@ -4,6 +4,7 @@ import { access, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { marketMiddleware } from './api.mjs'
+import { openCandleStore } from './candle-store.mjs'
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 18765)
@@ -56,12 +57,14 @@ async function serve(req, res) {
       .on('error', () => res.destroy())
       .pipe(res)
 }
+const store = openCandleStore()
 const server = createServer((req, res) => {
   marketMiddleware(req, res, () => {
     serve(req, res).catch(() => {
       if (!res.headersSent) res.writeHead(500)
       res.end()
     })
-  })
+  }, store)
 })
+server.once('close', () => store?.close())
 server.listen(port, host, () => console.log('OpenChart http://' + host + ':' + server.address().port + '/'))

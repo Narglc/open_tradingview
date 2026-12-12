@@ -82,6 +82,80 @@ function dot(ctx, x, y, color) {
   ctx.stroke()
 }
 
+function line(ctx, x, y, x2, y2) {
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.lineTo(x2, y2)
+  ctx.stroke()
+}
+
+const retracements = [
+  [0, '#a8b5ca'], [23.6, '#ef8882'], [38.2, '#e9b260'], [50, '#7ccfa0'],
+  [61.8, '#52c6bb'], [78.6, '#79a7ff'], [100, '#a8b5ca'],
+]
+
+function fib(ctx, size, series, item, x, y, x2, y2) {
+  const left = Math.max(0, Math.min(x, x2)), right = Math.min(size.width, Math.max(x, x2))
+  if (right < left) return
+  const formatter = series.priceFormatter()
+  ctx.lineWidth = 1
+  ctx.font = '11px Inter, system-ui, sans-serif'
+  ctx.textBaseline = 'middle'
+  let previous = y2
+  for (const [percent, color] of retracements) {
+    // Zero is the end of the move, regardless of which way it was drawn.
+    const ratio = percent / 100
+    const level = y2 + (y - y2) * ratio
+    ctx.fillStyle = color + '18'
+    ctx.fillRect(left, previous, right - left, level - previous)
+    previous = level
+    ctx.strokeStyle = color
+    line(ctx, left, level, right, level)
+  }
+  // Keep every line but skip overlapping labels, reserving space for the starting price.
+  let lastLabel = -Infinity
+  for (const [percent, color] of retracements) {
+    const ratio = percent / 100
+    const level = y2 + (y - y2) * ratio
+    if (level < 0 || level > size.height || Math.abs(level - lastLabel) < 16) continue
+    if (percent > 0 && percent < 100 && Math.abs(level - y) < 16) continue
+    lastLabel = level
+    const price = item.end.price + (item.start.price - item.end.price) * ratio
+    const label = percent + '%  ' + formatter.format(price)
+    const width = ctx.measureText(label).width
+    const labelX = Math.max(4, Math.min(left + 8, size.width - width - 4))
+    ctx.fillStyle = '#141d2b'
+    ctx.fillRect(labelX - 3, level - 7, width + 6, 14)
+    ctx.fillStyle = color
+    ctx.fillText(label, labelX, level)
+  }
+}
+
+function channel(ctx, x, y, x2, y2, x3, y3) {
+  const dx = x2 - x, dy = y2 - y
+  if (!dx && !dy) return
+  // Extend both rails to include the third anchor. Use the price axis for a vertical baseline.
+  const t = dx ? (x3 - x) / dx : (y3 - y) / dy
+  const offsetX = x3 - (x + dx * t), offsetY = y3 - (y + dy * t)
+  const from = Math.min(0, t), to = Math.max(1, t)
+  const ax = x + from * dx, ay = y + from * dy
+  const bx = x + to * dx, by = y + to * dy
+  ctx.fillStyle = 'rgba(82, 198, 187, 0.12)'
+  ctx.beginPath()
+  ctx.moveTo(ax, ay)
+  ctx.lineTo(bx, by)
+  ctx.lineTo(bx + offsetX, by + offsetY)
+  ctx.lineTo(ax + offsetX, ay + offsetY)
+  ctx.fill()
+  line(ctx, ax, ay, bx, by)
+  line(ctx, ax + offsetX, ay + offsetY, bx + offsetX, by + offsetY)
+  ctx.setLineDash([5, 4])
+  ctx.lineWidth = 1
+  line(ctx, ax + offsetX / 2, ay + offsetY / 2, bx + offsetX / 2, by + offsetY / 2)
+  ctx.setLineDash([])
+  dot(ctx, x3, y3, '#10141c')
+}
+
 function measure(ctx, size, x, y, x2, y2, item, bars) {
   const left = Math.min(x, x2), right = Math.max(x, x2)
   const top = Math.min(y, y2), bottom = Math.max(y, y2)
@@ -94,10 +168,7 @@ function measure(ctx, size, x, y, x2, y2, item, bars) {
   ctx.fillRect(left, top, right - left, bottom - top)
   ctx.strokeRect(left, top, right - left, bottom - top)
   ctx.setLineDash([4, 3])
-  ctx.beginPath()
-  ctx.moveTo(x, y)
-  ctx.lineTo(x2, y2)
-  ctx.stroke()
+  line(ctx, x, y, x2, y2)
   ctx.setLineDash([])
   dot(ctx, x, y, '#10141c')
   dot(ctx, x2, y2, color)
@@ -130,10 +201,7 @@ export function drawingPrimitive(chart, series, getLines) {
       ctx.strokeStyle = '#e7aa65'
       ctx.lineWidth = 1.5
       if (type === 'horizontal') {
-        ctx.beginPath()
-        ctx.moveTo(0, y)
-        ctx.lineTo(size.width, y)
-        ctx.stroke()
+        line(ctx, 0, y, size.width, y)
         continue
       }
       const first = scale.timeToIndex(start.time)
@@ -143,21 +211,41 @@ export function drawingPrimitive(chart, series, getLines) {
         continue
       }
       const last = scale.timeToIndex(end.time)
-      if (first == null && last == null) continue
-      // A rolling window can evict one endpoint while the segment is still in view.
-      const bars = first != null && last != null ? last - first : item.bars
-      const x = scale.logicalToCoordinate(first ?? last - bars)
-      const x2 = scale.logicalToCoordinate(last ?? first + bars)
+      const third = type === 'channel' && item.third ? scale.timeToIndex(item.third.time) : null
+      if (first == null && last == null && third == null) continue
+      // Reconstruct evicted anchors from signed candle counts, including across time gaps.
+      const origin = first ?? (last != null ? last - item.bars : third - item.thirdBars)
+      const bars = last != null ? last - origin : item.bars
+      const x = scale.logicalToCoordinate(origin)
+      const x2 = scale.logicalToCoordinate(origin + bars)
       const y2 = series.priceToCoordinate(end.price)
       if (x == null || x2 == null || y2 == null) continue
       if (type === 'measure') {
         measure(ctx, size, x, y, x2, y2, item, bars)
-      } else {
-        ctx.beginPath()
-        ctx.moveTo(x, y)
-        ctx.lineTo(x2, y2)
-        ctx.stroke()
+        continue
       }
+      if (type === 'trend') {
+        line(ctx, x, y, x2, y2)
+        continue
+      }
+      if (type === 'rectangle') {
+        ctx.strokeStyle = '#79a7ff'
+        ctx.fillStyle = 'rgba(121, 167, 255, 0.13)'
+        ctx.fillRect(x, y, x2 - x, y2 - y)
+        ctx.strokeRect(x, y, x2 - x, y2 - y)
+      } else if (type === 'fib') {
+        fib(ctx, size, series, item, x, y, x2, y2)
+      } else if (type === 'channel') {
+        ctx.strokeStyle = '#52c6bb'
+        if (!item.third) line(ctx, x, y, x2, y2)
+        else {
+          const x3 = scale.logicalToCoordinate(third ?? origin + item.thirdBars)
+          const y3 = series.priceToCoordinate(item.third.price)
+          if (x3 != null && y3 != null) channel(ctx, x, y, x2, y2, x3, y3)
+        }
+      }
+      dot(ctx, x, y, '#10141c')
+      dot(ctx, x2, y2, '#10141c')
     }
   }, 'top')
 }

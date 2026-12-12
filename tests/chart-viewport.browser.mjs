@@ -230,6 +230,9 @@ export async function checkViewport(browser, url) {
     assert.ok(beforePrepend.range.from < 0, 'left edge is in negative logical space')
     const anchorPixels = await Promise.all([80, 83, 101].map(xAt))
     await page.evaluate(() => { showPage(55, 510, false); showPage(0, 560, false) })
+    // The price labels can resize a frame after setData. The resize callback
+    // then schedules the corrected logical range for the following paint.
+    await page.waitForFunction(width => fixtureChart.timeScale().width() < width, beforePrepend.width, { timeout: 3000 })
     await paint()
     assert.ok((await state()).width < beforePrepend.width, 'older prices widen the right scale')
     for (const [i, n] of [80, 83, 101].entries()) near(await xAt(n), anchorPixels[i], 'prepend pixel ' + n)

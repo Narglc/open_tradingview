@@ -1,4 +1,9 @@
 const paths = {
+  bell: '<path d="M5.5 10a6.5 6.5 0 0 1 13 0c0 4 1 5 2 7H3.5c1-2 2-3 2-7M10 20a2.5 2.5 0 0 0 4 0M12 2v1"/>',
+  grid: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h18"/>',
+  rectangle: '<path d="M7 5h13v10M4 9v10h13"/><rect x="2" y="3" width="5" height="5" rx="1"/><rect x="17" y="16" width="5" height="5" rx="1"/>',
+  fib: '<path d="M3 4h14M3 9h18M3 12h18M3 15h18M7 20h14"/><circle cx="4" cy="20" r="2"/><circle cx="20" cy="4" r="2"/>',
+  channel: '<path d="M3 14 18 4M6 20l15-10M5 17l4-2.67M12 12l2-1.33M17 8.67l2-1.34"/>',
   layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-5 0v11"/>',
   code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',

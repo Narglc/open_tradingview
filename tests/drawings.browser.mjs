@@ -63,7 +63,7 @@ try {
       return ctx.getImageData(0, 0, canvas.width, canvas.height)
     }
     // Compare crops in CSS pixels. An exported image has a header above the chart.
-    window.compare = (a, b, rect, offsetA = 0, offsetB = 0) => {
+    window.compare = (a, b, rect, offsetA = 0, offsetB = 0, threshold = 10) => {
       const scale = a.width / host.clientWidth
       const { x, y, width, height } = rect
       let total = 0, changed = 0, ink = 0, matchingInk = 0
@@ -73,7 +73,7 @@ try {
           const bi = 4 * ((j + offsetB) * b.width + i)
           const diff = Math.max(...[0, 1, 2].map(k => Math.abs(a.data[ai + k] - b.data[bi + k])))
           total++
-          if (diff > 10) changed++
+          if (diff > threshold) changed++
           if (Math.max(a.data[ai], a.data[ai + 1], a.data[ai + 2]) > 95) {
             ink++
             if (diff <= 20) matchingInk++
@@ -231,6 +231,7 @@ try {
   await page.evaluate(() => terminal.clearDrawings())
   await peer.waitForFunction(() => !state.canClear)
   await peer.close()
+  await checkShapes(page, mount, frame, tool)
   await page.evaluate(() => terminal.destroy())
   assert.deepEqual(errors, [])
   console.log('Rapid mouse/touch placement, inspection, rolling history, simultaneous tabs, undo and clear passed')
@@ -238,4 +239,91 @@ try {
   await browser?.close()
   await vite?.close()
   await rm(cacheDir, { recursive: true, force: true })
+}
+
+async function checkShapes(page, mount, frame, tool) {
+  const cases = [
+    { type: 'rectangle', points: [[540, 245], [190, 80]], levels: [80, 245] },
+    { type: 'fib', points: [[155, 270], [585, 70]], levels: [70, 117, 146, 170, 194, 227, 270] },
+    { type: 'channel', points: [[160, 245], [560, 145], [360, 95]], levels: [195, 95] },
+  ]
+  // All coordinates below are inside the price pane, excluding its dynamic legend.
+  const clip = { x: 90, y: 45, width: 540, height: 245 }
+  const capture = () => page.evaluate(async () => { window.before = await decode(await terminal.exportPng()) })
+  const diff = levels => page.evaluate(async ({ levels, clip }) => {
+    const after = await decode(await terminal.exportPng())
+    const header = after.height - document.getElementById('host').clientHeight * devicePixelRatio
+    // Check the strokes themselves, not just the translucent fill between them.
+    const changed = rect => compare(before, after, rect, header, header, levels ? 45 : 10).changed
+    return levels ? levels.map(y => changed({ x: 345, y: y - 6, width: 30, height: 12 }))
+      : changed(clip)
+  }, { levels, clip })
+  const saved = () => page.evaluate(() => stored())
+  await page.mouse.move(810, 630)
+  await frame()
+  for (const { type, points, levels } of cases) {
+    await capture()
+    await tool(type)
+    for (const [x, y] of points.slice(0, -1)) await page.mouse.click(x, y)
+    await page.mouse.move(...points.at(-1))
+    await frame()
+    assert.deepEqual(await saved(), [], type + ' preview is not committed')
+    assert.ok((await diff(levels)).every(n => n > 80), type + ' preview draws each expected edge')
+    await tool('crosshair')
+    await page.mouse.move(810, 630)
+    await frame()
+    assert.equal(await diff(), 0, type + ' cancel clears the whole preview')
+
+    await tool(type)
+    for (const [x, y] of points) await page.mouse.click(x, y)
+    await tool('crosshair')
+    await page.mouse.move(810, 630)
+    await frame()
+    const strokes = await saved()
+    assert.deepEqual(strokes.map(s => s.type), [type])
+    assert.ok((await diff(levels)).every(n => n > 80), type + ' PNG contains every level')
+    const pixels = await page.screenshot({ clip })
+    await page.reload()
+    await mount()
+    await frame()
+    assert.deepEqual(await saved(), strokes)
+    assert.ok(pixels.equals(await page.screenshot({ clip })), type + ' restores at the original coordinates')
+    await page.evaluate(() => terminal.zoom(1.3))
+    await frame()
+    await capture()
+    await page.evaluate(() => terminal.undoDrawing())
+    await frame()
+    assert.ok(await diff() > 1000, type + ' survives zoom and disappears on undo')
+    assert.deepEqual(await saved(), [])
+    await page.evaluate(() => terminal.setVisibleBars(80))
+    await frame()
+  }
+
+  for (const { type, points } of cases) {
+    await tool(type)
+    for (const [x, y] of points) await page.touchscreen.tap(x, y)
+  }
+  const touches = await saved()
+  assert.deepEqual(touches.map(s => s.type), ['rectangle', 'fib', 'channel'])
+  assert.ok(touches[0].bars < 0 && touches[1].bars > 0)
+  assert.ok(touches[2].thirdBars > 0 && touches[2].thirdBars < touches[2].bars)
+  assert.deepEqual(await page.evaluate(() => window.inspected), [])
+  await page.evaluate(() => terminal.clearDrawings())
+  assert.deepEqual(await saved(), [])
+
+  // Two points on the same candle define a vertical channel. Roll both out of
+  // the loaded window, leaving just the third anchor available for projection.
+  await tool('channel')
+  await page.touchscreen.tap(180, 80)
+  await page.touchscreen.tap(180, 265)
+  await page.touchscreen.tap(520, 195)
+  const [vertical] = await saved()
+  assert.equal(vertical.bars, 0)
+  await page.evaluate(() => render({ first: 165 }))
+  await frame()
+  await capture()
+  await page.evaluate(() => terminal.undoDrawing())
+  await frame()
+  assert.ok(await diff() > 1000, 'a lone third anchor still positions the channel across a time gap')
+  console.log('Rectangle, Fibonacci and parallel channel previews, PNG, reload, zoom, undo and touch passed')
 }

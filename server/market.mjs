@@ -1,11 +1,8 @@
 // Public OKX USDT spot markets. All times exposed to callers are Unix seconds.
 import { readFile } from 'node:fs/promises';
+import { periods } from '../src/periods.js';
 
 const symbols = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'LINK'];
-const periods = new Map([
-  ['1m', ['1m', 60]], ['5m', ['5m', 300]], ['15m', ['15m', 900]],
-  ['1h', ['1H', 3600]], ['4h', ['4H', 14400]], ['1d', ['1Dutc', 86400]],
-]);
 const base = 'https://www.okx.com/api/v5/market';
 const tickerUrl = base + '/tickers?instType=SPOT';
 const historyEndpoint = base + '/history-candles';
@@ -228,11 +225,11 @@ export class MarketParameterError extends RangeError {}
 
 function marketPeriod(symbol, interval) {
   if (!symbols.includes(symbol)) throw new MarketParameterError('Unsupported market symbol');
-  if (!periods.has(interval)) throw new MarketParameterError('Unsupported market interval');
-  return periods.get(interval);
+  if (!Object.hasOwn(periods, interval)) throw new MarketParameterError('Unsupported market interval');
+  return periods[interval];
 }
 
-export async function getHistory(symbol, interval, before) {
+export async function getHistory(symbol, interval, before, store) {
   const [bar, seconds] = marketPeriod(symbol, interval);
   if (typeof before === 'string' && /^\d+$/.test(before)) before = Number(before);
   if (!Number.isSafeInteger(before) || before <= 0 || !Number.isSafeInteger(before * 1000)) {
@@ -243,6 +240,8 @@ export async function getHistory(symbol, interval, before) {
   const latest = Math.floor((before - 1) / seconds) * seconds;
   const current = Math.floor(nowSeconds() / seconds) * seconds;
   const closed = latest < current;
+  const local = closed && store?.read(symbol, interval, seconds, latest, pageSize);
+  if (local) return { symbol, interval, exchange: 'OKX', candles: local, hasMore: true, local: true };
   // Never share a forming page (even in flight) with a post-close reader.
   const key = closed ? url : url + '#' + current;
   const candles = await loadCached(historyCache, key, closed ? historyCacheMs : cacheMs, async () => {
@@ -253,6 +252,7 @@ export async function getHistory(symbol, interval, before) {
     check(older.length > 0, 'OKX history cursor did not advance');
     if (closed) check(older.at(-1).time === latest, 'Incomplete OKX history page boundary');
     check(older.at(-1).time >= current || older.at(-1).confirm !== '0', 'OKX candle not yet confirmed');
+    store?.write(symbol, interval, seconds, older.filter(c => c.time < current));
     return older;
   });
   // A short page still advances the cursor. Only a successful empty page confirms exhaustion.
@@ -261,7 +261,7 @@ export async function getHistory(symbol, interval, before) {
 
 // snapshotOnly serves a known-good observation immediately. A normal call refreshes
 // from OKX, falling back to the last successful observation or the bundled capture.
-export async function getMarket(symbol, interval, { snapshotOnly = false } = {}) {
+export async function getMarket(symbol, interval, { snapshotOnly = false, store } = {}) {
   const [bar, seconds] = marketPeriod(symbol, interval);
   if (typeof snapshotOnly !== 'boolean') throw new TypeError('snapshotOnly must be boolean');
   const url = base + '/candles?instId=' + symbol + '-USDT&bar=' + bar;
@@ -274,6 +274,7 @@ export async function getMarket(symbol, interval, { snapshotOnly = false } = {})
         loadCached(liveCache, tickerUrl, cacheMs, async () => spotTickers(await requestRows(tickerUrl, AbortSignal.timeout(4000)))),
       ]);
       const { quotes, asOf } = parseQuotes(tickers, nowSeconds(), symbol);
+      store?.write(symbol, interval, seconds, series.candles, series.asOf);
       const result = { ...market, asOf: Math.min(series.asOf, asOf), candlesAsOf: series.asOf,
         candles: series.candles, quotes };
       lastGood.set(url, result);

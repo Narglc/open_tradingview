@@ -1,4 +1,4 @@
-const seconds = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 }
+import { seconds } from './periods.js'
 const pageSize = 300
 const ohlcv = ['open', 'high', 'low', 'close', 'volume']
 // Keep the chart inside the same input limit as the Pine interpreter. Eviction
@@ -71,15 +71,17 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
   let bars = null
   let tailMayBeOpen = false
   let hasEarlier = true
+  let localPage = false
   let pending = null
   let error = ''
   let retryDirection = null
 
   const current = () => bars ?? getMarket()?.candles ?? []
-  function setWindow({ next, earlier }, market, observedAt, fresh = false) {
+  function setWindow({ next, earlier, local }, market, observedAt, fresh = false) {
     const tail = next.at(-1)
     if (fresh || tail !== bars?.at(-1)) tailMayBeOpen = mayBeOpen(tail, market, observedAt)
     hasEarlier = earlier
+    if (fresh || local !== undefined) localPage = local === true
     bars = next
   }
   async function mergePage(existing, page, market, observedAt, signal, fresh = false) {
@@ -101,7 +103,7 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
     const first = next[0].time
     // A known beginning applies only while that same first candle is retained.
     const earlier = (fresh || first !== existing[0].time || hasEarlier) && (first !== added[0].time || page.hasMore !== false)
-    return { next, earlier }
+    return { next, earlier, local: page.local === true }
   }
   function refreshClosed() {
     const market = getMarket()
@@ -114,7 +116,7 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
     return bars !== previous
   }
   function publish() {
-    onState({ bars, hasEarlier, busy: pending?.action, error, retryDirection })
+    onState({ bars, hasEarlier, localPage, busy: pending?.action, error, retryDirection })
   }
   function cancel(keepRetry = false) {
     pending?.controller.abort()
@@ -128,6 +130,7 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
     bars = null
     tailMayBeOpen = false
     hasEarlier = true
+    localPage = false
     publish()
   }
   async function run(action, operation, keepRetry = false) {

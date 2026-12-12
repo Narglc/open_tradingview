@@ -1,6 +1,6 @@
 import { getHistory, getMarket, MarketParameterError } from './market.mjs'
 
-export function marketMiddleware(req, res, next) {
+export function marketMiddleware(req, res, next, store) {
   let url
   try {
     url = new URL(req.url, 'http://localhost')
@@ -24,9 +24,12 @@ export function marketMiddleware(req, res, next) {
   const symbol = url.searchParams.get('symbol')
   const interval = url.searchParams.get('interval')
   const request = history
-    ? getHistory(symbol, interval, url.searchParams.get('before'))
-    : getMarket(symbol || 'BTC', interval || '5m', { snapshotOnly: url.searchParams.get('snapshot') === '1' })
-  return request.then((data) => send(200, data)).catch((error) => {
+    ? getHistory(symbol, interval, url.searchParams.get('before'), store)
+    : getMarket(symbol || 'BTC', interval || '5m', { snapshotOnly: url.searchParams.get('snapshot') === '1', store })
+  return request.then(data => {
+    if (history) res.setHeader('X-OpenChart-Cache', data.local ? 'HIT' : 'MISS')
+    send(200, data)
+  }).catch((error) => {
     if (error instanceof MarketParameterError) {
       return send(400, { error: history ? '请检查交易对、周期和 before（正整数 Unix 秒）' : '交易对或周期暂未接入' })
     }

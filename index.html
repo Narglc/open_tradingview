@@ -17,7 +17,9 @@
           <button class="nav-current" data-act="home">
             <i data-icon="layout"></i><span>图表工作台</span>
           </button>
-          <button data-act="pine"><i data-icon="code"></i><span>Pine 编辑器</span></button>
+          <button data-act="pine" aria-label="Pine 编辑器" title="Pine 编辑器 (P)"><i data-icon="code"></i><span>Pine 编辑器</span></button>
+          <button id="alerts-button" data-act="alerts" aria-label="条件提醒" title="条件提醒 (A)"><i data-icon="bell"></i><span>条件提醒</span></button>
+          <button id="layout-button" data-act="layouts" aria-label="多图布局" title="多图布局 (L)"><i data-icon="grid"></i><span>多图布局</span></button>
         </nav>
         <div class="top-actions">
           <span id="feed-state" class="feed-status"><b></b><span>正在连接</span></span>
@@ -44,6 +46,9 @@
           <button data-tool="horizontal" class="rail-button" title="水平线" aria-label="水平线" hidden>
             <i data-icon="horizontal"></i>
           </button>
+          <button data-tool="rectangle" class="rail-button" title="矩形" aria-label="矩形"><i data-icon="rectangle"></i></button>
+          <button data-tool="fib" class="rail-button" title="斐波那契回撤" aria-label="斐波那契回撤"><i data-icon="fib"></i></button>
+          <button data-tool="channel" class="rail-button" title="平行通道" aria-label="平行通道"><i data-icon="channel"></i></button>
           <button data-tool="measure" class="rail-button" title="区间测量" aria-label="区间测量">
             <i data-icon="ruler"></i>
           </button>
@@ -131,6 +136,7 @@
             </div>
             <div class="history-strip" id="history-strip" hidden>
               <span id="history-state" role="status"></span>
+              <span id="history-local" title="最近一页历史 K 线来自本机 SQLite" hidden>最近一页 · 本机缓存</span>
               <button id="history-retry" data-act="history-retry" hidden>重试</button>
               <button data-act="history-live" aria-label="回到实时行情">回到最新 <i data-icon="toEnd"></i></button>
             </div>

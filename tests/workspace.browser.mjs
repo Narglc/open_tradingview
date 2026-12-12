@@ -5,6 +5,9 @@ import { verifyWorkbench } from './workbench.browser.mjs'
 import { verifyStudyChanges } from './study-changes.browser.mjs'
 import { verifyHistory } from './history.browser.mjs'
 import { verifyIndicatorWorkflow } from './indicator-workflow.browser.mjs'
+import { verifyAlerts } from './alerts.browser.mjs'
+import { verifyMultichart } from './multichart.browser.mjs'
+import { verifyStream } from './stream.browser.mjs'
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const base = process.env.APP_URL || 'http://127.0.0.1:18765'
@@ -185,6 +188,9 @@ try {
   await verifyStudyChanges(browser, base)
   await verifyHistory(browser, base)
   await verifyIndicatorWorkflow(browser, base, shots)
+  await verifyAlerts(browser, base, shots)
+  await verifyMultichart(browser, base, shots)
+  await verifyStream(browser, base)
   console.log(
     'Workspace checks passed, including mobile, parameters, duplicates, paste, errors and persistence.',
   )

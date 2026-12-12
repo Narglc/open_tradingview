@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-需要 Node.js 22.12 或更新版本。
+推荐使用带内置 `node:sqlite` 的 Node.js 22.13 或更新版本。若运行环境没有 SQLite 支持或无法写入缓存，行情接口仍可工作。
 
 ```sh
 npm ci
@@ -24,10 +24,26 @@ npm start
 - 在「指标 → 内置指标」中点 KDJ 或 MACD 旁的加号，每项会打开独立副图。两者可以同时使用，点图例旁的设置按钮可修改参数。
   - KDJ 默认用 9 根 K 线计算 RSV，K、D 各用 3 周期递推平滑。K 和 D 从 50 起算，J 等于 3K − 2D，可超出 0–100。首个完整窗口前留空，窗口内高低价相等时沿用上一个 RSV，初值为 50。[KDJ 社区公式](https://www.tradingview.com/script/BNpuF7dG-KDJ-indicator/)
   - MACD 默认取收盘价，使用 12、26、9 周期的 EMA。DIF 为快慢均线之差，DEA 为信号线，柱高取 DIF − DEA。四种柱色表示正负和相对上一根的增减，快慢线和信号线均可单独选择 EMA 或 SMA。[TradingView MACD 说明](https://www.tradingview.com/support/solutions/43000502344-moving-average-convergence-divergence-macd/)
-- 每个币对和周期首屏加载最近 900 根连续 K 线。网页在前台约每 8 秒刷新一次。服务端向 OKX 增量请求近期 K 线，最新一根随成交变化。24 小时涨跌幅以交易所的滚动 24 小时开盘价为基准。
+- 每个币对和周期首屏加载最近 900 根连续 K 线。浏览器直连 OKX 的公开 WebSocket，K 线与自选报价分开订阅，同一页的多张图共享连接。右上角「推送」表示已收到 K 线更新，「轮询」表示使用 HTTP 数据。连接断开后自动重连，前台轮询约每 8 秒一次。最新一根随成交变化，24 小时涨跌幅以交易所的滚动 24 小时开盘价为基准。
 - 首屏读取随项目保存的真实行情快照，再刷新当前行情。自选中其他币种的异常报价会留空。当前币种不可用时，页面展示缓存或快照。底栏显示 K 线的采集时间，和图表时间轴一样使用 UTC。
 
+## 历史数据与本地缓存
+
+工作台自动把已收盘的 OKX 现货 K 线保存到 `.runtime/candles.sqlite`，重启后可复用，无需启动独立数据库。历史请求按币种、周期和开盘时间读取。只有整页 300 根连续且已收盘时才直接返回本地数据，有缺口时向 OKX 查询并写回。可在浏览器网络面板查看 `/api/history` 的 `X-OpenChart-Cache` 响应头，`HIT` 表示本地命中。实时行情仍需要网络。
+
+已有 Freqtrade 下载的 OKX 现货 Feather 文件时，可以在项目根目录选择执行一次导入。下面的命令使用 uv 临时加载 PyArrow，也可在安装了 PyArrow 的 Python 环境中直接运行脚本。
+
+```sh
+uv run --no-project --with pyarrow python scripts/import-okx.py /path/to/user_data/data/okx
+```
+
+仅导入当前支持的币种和周期，例如 `BTC_USDT-5m.feather`。请确认数据来自 OKX 现货，时间列为 UTC，成交量单位为基础币。脚本跳过子目录、合约文件、已有记录以及每份文件中缺少后继记录的末根。导入前保留原始文件即可。缓存位于 Git 忽略目录中，当前未设自动清理期限。
+
 ## 看盘工作区
+
+- **条件提醒**按 `A` 打开。可监测价格、内置指标或 Pine 曲线相对固定值或另一条曲线的上穿、下穿和双向穿越。支持实时或收盘确认、暂停、恢复和查看最近 100 条记录。每条规则每根 K 线最多提醒一次。仅在页面运行期间监测主图所选币对和周期，切换后其他规则等待切回。历史浏览期间仍用实时窗口计算，快照和历史读数不会触发提醒。提醒只在本页显示。
+- **多图布局**按 `L` 打开，可选单图、左右双图、上下双图或四图。对照图可单独调整币种、周期和常用均线，也可以同步周期、联动十字线读数或交换到主图。窄屏会改为上下滚动。主图负责完整指标、画线、历史定位和 PNG 导出，对照图展示近期行情。
+- **画线工具**在左侧工具栏，手机点底部「画线」。矩形选两个对角，斐波那契回撤选波段起止点，平行通道先点两个趋势端点再点第三点确定宽度。按 `Esc` 取消当前操作。已完成的图形随币对和周期保存在浏览器中。
 
 - **历史 K 线**。在主图向右拖，把更早的行情移入视野，接近左边缘时会自动往前补最多 300 根。也可以按底部「更早」或点「定位日期」（快捷键 `G`），按 UTC 输入日期和时间，直接查看对应周期的那根 K 线。历史窗口内可向两侧继续翻页，指标随已加载的历史重算。每个窗口最多保留 5 万根，继续翻页时会释放另一端的数据。浏览期间实时报价持续更新，点「回到最新」即可跟随当前 K 线。可回看的起点取决于该币对和周期在 OKX 的记录。[OKX 历史 K 线接口](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks-history)
 - **历史切周期**会优先保留视野中固定的 K 线，否则以屏幕中央的时间为准。比如从 5 分钟图的 02:35 切到 15 分钟图，会选中 02:30 开始的那根，直接切回后仍定位在 02:35。如果请求失败，保留原图和周期。
@@ -35,7 +51,7 @@ npm start
 - **指标模板**位于「指标」旁，快捷键为 `T`。「短线动量」组合成交量、KDJ、MACD，「布林通道」组合 BOLL、成交量、RSI，「社区信号」组合 Range Filter、QQE MOD 和成交量。可以将当前组合命名保存，包含 Pine 源码、输入参数、显示顺序和显隐状态。应用模板后可用「恢复切换前的指标」找回上一组。模板保存到当前浏览器。
 - **数据窗口**位于自选列表下方。十字线指向哪根 K 线，窗口就显示那根的 UTC 时间、开高低收、成交量、可见指标和脚本标记。单击主图可固定读数，移开鼠标后仍能查看。用前后箭头逐根切换，实时视图点「最新」可查看当前 K 线，历史视图点「末根」可查看已载入窗口的最后一根。手机从图表下方的「数据」进入。
 - **区间测量**通过主图上的两个点显示带方向的价差、百分比和间隔的 K 线根数。水平线、趋势线和测量按交易所、币对、周期保存在本机，可撤销最后一笔。手机从图表下方的「画线」进入。
-- **导出图表**使用顶部的相机按钮，下载当前可视范围的 PNG，包含币对、周期、交易所、图例、各副图及画线。
+- **导出图表**使用顶部的相机按钮，下载主图可视范围的 PNG，包含币对、周期、交易所、图例、指标窗格和画线。
 
 指标模板的设计参考了 aggr.trade 将脚本与参数一起保存的方式。画线与图片导出参考了 KLineChart Pro 的图表工具栏，以及 Lightweight Charts Python 按标签保存、恢复标注的工作流。[aggr.trade 指标预设](https://github.com/Tucsky/aggr/blob/master/src/components/chart/IndicatorPresetDialog.vue) · [KLineChart Pro 工具栏](https://github.com/klinecharts/pro/tree/main/src/widget) · [Lightweight Charts Python 画线工具](https://lightweight-charts-python.readthedocs.io/en/latest/reference/toolbox.html)
 
@@ -56,6 +72,13 @@ npm start
 本地 Pine 解释器在浏览器 Worker 中逐根计算。当前支持历史引用、条件分支、自定义函数、元组、常用均线、ATR、RSI、标准差和交叉计算，支持 `plot`、`plotshape`、`fill`、`hline` 和 `barcolor`。可以用 `[_, upper, lower] = ta.bb(close, 20, 2)` 或 `[_, _, hist] = ta.macd(close, 12, 26, 9)` 读取多个返回值，也能用 `ta.highest(20)[1]` 和 `ta.lowest(20)[1]` 查看前一根的区间高低点。
 
 脚本使用跨品种或跨周期取数、循环等未支持的表达式时，编辑器会显示错误并保留原图。回放和策略回测留到下一阶段。
+
+## 代码结构
+
+- `src/main.js` 连接工作区、主图和交互事件。`src/workspace.js` 管理本机配置，`src/study-manager.js` 管理指标计算、参数提交和结果缓存。
+- `src/market-feed.js` 协调快照、轮询与增量推送，`src/okx-stream.js` 管理 WebSocket 连接和订阅，`src/quote-panel.js` 更新报价视图。
+- `src/history.js` 管理历史窗口，`server/market.mjs` 向交易所取数，`server/candle-store.mjs` 管理本地缓存。
+- `src/alerts-engine.js` 与 `src/alerts.js` 分别处理条件计算和界面。`src/multichart*.js` 管理布局、订阅和独立图表。未完成的优化见 [todo.md](todo.md)。
 
 ## 验证
 
