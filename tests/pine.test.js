@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runPine, pineExamples } from '../src/pine/index.js'
+import { computeBuiltin } from '../src/chart/builtins.js'
 
 const bars = Array.from({ length: 420 }, (_, i) => {
   const price = (t) => 190 + 10 * Math.sin(t / 7) + 2 * Math.cos(t / 3)
@@ -178,6 +179,176 @@ plot(other)`),
       bars.slice(0, 5).map((_, i) => bars[i - 1]?.[key] ?? null),
     )
   }
+})
+
+test('flat RSI warms up to the same neutral value as the chart and resumes on price changes', async () => {
+  const data = [3, 3, 3, 3, 4, 2].map((close, i) => ({ ...bars[i], close }))
+  const r = await runPine(script('plot(ta.rsi(close, 2))'), data)
+  near(r.plots[0].values, computeBuiltin('rsi', { length: 2 }, data).plots[0].values)
+})
+
+test('expired volume spikes do not leave a permanent error in SMA or standard deviation', async () => {
+  const data = [1e18, 1, 1, 1].map((volume, i) => ({ ...bars[i], volume }))
+  const r = await runPine(script('plot(ta.sma(volume, 2))\nplot(ta.stdev(volume, 2))'), data)
+  near(r.plots[0].values, [null, 5e17, 1, 1])
+  near(r.plots[1].values, [null, 5e17, 0, 0])
+})
+
+test('length-one smoothing follows the source exactly even after a spike', async () => {
+  const data = [1e18, 1, 2].map((volume, i) => ({ ...bars[i], volume }))
+  const r = await runPine(script('plot(ta.ema(volume, 1))\nplot(ta.rma(volume, 1))'), data)
+  for (const p of r.plots) near(p.values, [1e18, 1, 2])
+})
+
+test('technical indicators reject non-numeric data instead of coercing it to prices', async () => {
+  for (const expr of ['ta.sma("5", 2)', 'ta.rsi(true, 2)', 'ta.cross(close, "5") ? 1 : 0'])
+    await assert.rejects(runPine(script(`plot(${expr})`), bars.slice(0, 3)), /数值/)
+  await assert.rejects(runPine(script('plot(ta.stdev(close, 2, "false"))'), bars), /bool/)
+})
+
+test('float comparisons round to nine fractional digits without rounding the plotted data', async () => {
+  const r = await runPine(script(`plot(0.1 + 0.2 == 0.3 ? 1 : 0)
+plot(0.0000000004 > 0 ? 1 : 0)
+plot(0.0000000006 > 0 ? 1 : 0)
+plot(0.0000000004)`), bars.slice(0, 1))
+  assert.deepEqual(r.plots.map((p) => p.values[0]), [1, 0, 1, 4e-10])
+})
+
+test('crosses use the same precision as an explicit comparison on tiny moves', async () => {
+  const r = await runPine(script(`x = bar_index == 0 ? 0.3 : bar_index == 1 ? 0.1 + 0.2 : 0.31
+plot(ta.crossover(x, 0.3) ? 1 : 0)
+plot(ta.crossunder(0.3, x) ? 1 : 0)
+plot(ta.cross(x, 0.3) ? 1 : 0)`), bars.slice(0, 4))
+  for (const p of r.plots) near(p.values, [0, 0, 1, 0])
+})
+
+test('v4 aliases do not shadow community functions in newer scripts', async () => {
+  const src = script('bb(x) => x + 1\nplot(bb(bar_index))', 5)
+  near((await runPine(src, bars.slice(0, 3))).plots[0].values, [1, 2, 3])
+})
+
+test('MACD and BB tuples match chart plots, including changed inputs and historical components', async () => {
+  const src = script(`price = input.source(close)
+fast = input.int(12)
+length = input.int(20)
+mult = input.float(2.0)
+[dif, dea, hist] = ta.macd(price, fastlen=fast, slowlen=26, siglen=9)
+[basis, upper, lower] = ta.bb(series=price, length=length, mult=mult)
+plot(hist, style=plot.style_columns)
+plot(dif)
+plot(dea)
+plot(basis)
+plot(upper)
+plot(lower)
+plot(hist[1])
+plot(upper[2])`)
+  for (const params of [{}, { price: 'hlc3', fast: 5, length: 7, mult: 1.5 }]) {
+    const r = await runPine(src, bars, params)
+    const source = params.price
+    const macd = computeBuiltin('macd', { source, fastLength: params.fast }, bars).plots
+    const bb = computeBuiltin('boll', { source, length: params.length, mult: params.mult }, bars).plots
+    const expected = [...macd, ...bb].map((p) => p.values)
+    expected.push([null, ...macd[0].values.slice(0, -1)], [null, null, ...bb[1].values.slice(0, -2)])
+    expected.forEach((values, j) => near(r.plots[j].values, values))
+  }
+  const empty = await runPine(src, [])
+  assert.equal(empty.inputs.length, 4)
+  assert.ok(empty.plots.every((p) => p.values.length === 0))
+})
+
+test('v4 tuple aliases allow repeated discards, skip missing samples and preserve warm-up gaps', async () => {
+  const src = `//@version=4
+study("Gaps")
+x = bar_index == 3 ? na : bar_index[1]
+[_, _, hist] = macd(x, 1, 3, 3)
+[_, upper, lower] = bb(x, 2, 1)
+plot(hist)
+plot(upper)
+plot(lower[1])`
+  const r = await runPine(src, bars.slice(0, 6))
+  near(r.plots[0].values, [null, 0, 0.25, 0.25, 0.5, 0.1875])
+  near(r.plots[1].values, [null, null, 1, 1, 3, 4])
+  near(r.plots[2].values, [null, null, null, 0, 0, 1])
+})
+
+test('tuple results require matching declarations and bounded fixed lengths', async () => {
+  for (const [body, error] of [
+    ['[a,b] = ta.bb(close, 2, 1)', /元组/],
+    ['var [a,b,c] = ta.bb(close, 2, 1)', /元组/],
+    ['[a,b,c] = ta.bb(close, 2, 1)\n[a,b,c] := ta.bb(close, 3, 1)', /元组/],
+    ['a = ta.macd(close, 2, 3, 1)', /元组/],
+    ['[_,_,h] = ta.macd(close, 2, 3, 1)\nplot(_)', /标识符/],
+    ['[a,a,b] = ta.bb(close, 2, 1)', /重复声明/],
+    ['[a,b,c] = ta.bb(close, 2, "1")', /数值/],
+    ['[a,b,c] = ta.macd(close, 0, 3, 1)', /周期/],
+    ['[a,b,c] = ta.macd(close, 2, 5001, 1)', /周期/],
+    ['[a,b,c] = ta.macd(close, 2, 3, bar_index + 1)', /动态/],
+    ['[a,b,c] = ta.bb(close, 1.5, 1)', /周期/],
+  ]) await assert.rejects(runPine(script(body), bars.slice(0, 3)), error, body)
+})
+
+test('highest and lowest use the current window, expire ties and support both overloads', async () => {
+  const data = [5, 5, 2, 1, 3, 4, 4].map((close, i) => ({
+    ...bars[i], open: close, high: close + 1, low: close - 1, close,
+  }))
+  const r = await runPine(script(`n = input.int(3)
+hi = ta.highest(n)
+plot(hi)
+plot(ta.lowest(length=n))
+plot(ta.highest(close, length=n))
+plot(ta.lowest(source=close, length=n))
+plot(hi[1])
+plot(ta.highest(high, n)[1])
+plot(ta.lowest(n)[2])
+plot(high > ta.highest(n)[1] ? 1 : 0)`, 5), data)
+  near(r.plots[0].values, [null, null, 6, 6, 4, 5, 5])
+  near(r.plots[1].values, [null, null, 1, 0, 0, 0, 2])
+  near(r.plots[2].values, [null, null, 5, 5, 3, 4, 4])
+  near(r.plots[3].values, [null, null, 2, 1, 1, 1, 3])
+  for (const j of [4, 5]) near(r.plots[j].values, [null, null, null, 6, 6, 4, 5])
+  near(r.plots[6].values, [null, null, null, null, 1, 0, 0])
+  near(r.plots[7].values, [0, 0, 0, 0, 0, 1, 0])
+})
+
+test('v4 extrema ignore na within the last n bars without carrying expired values forward', async () => {
+  const r = await runPine(`//@version=4
+study("Extrema")
+x = bar_index % 3 == 0 ? -bar_index : na
+plot(highest(x, 2))
+plot(lowest(x, 2))
+plot(lowest(1))`, bars.slice(0, 6))
+  for (const j of [0, 1]) near(r.plots[j].values, [null, 0, null, -3, -3, null])
+  near(r.plots[2].values, bars.slice(0, 6).map((b) => b.low))
+})
+
+test('expression histories advance once per evaluation and stay local to each function call', async () => {
+  const r = await runPine(script(`prev(x) => ta.ema(x, 3)[1]
+plot(prev(bar_index))
+plot(prev(-bar_index))
+plot((bar_index + 10)[2])
+plot(ta.sma(bar_index, 2)[0])
+plot(not (bar_index > 0)[1] ? 1 : 0)`), bars.slice(0, 5))
+  near(r.plots[0].values, [null, 0, 0.5, 1.25, 2.125])
+  near(r.plots[1].values, [null, 0, -0.5, -1.25, -2.125])
+  near(r.plots[2].values, [null, null, 10, 11, 12])
+  near(r.plots[3].values, [null, 0.5, 1.5, 2.5, 3.5])
+  near(r.plots[4].values, [1, 1, 0, 0, 0])
+})
+
+test('extrema and expression history keep the same length, offset and storage limits', async () => {
+  for (const [expr, error] of [
+    ['ta.highest()', /实参/],
+    ['ta.highest(source=close)', /实参/],
+    ['ta.lowest(0)', /周期/],
+    ['ta.highest(high, 5001)', /周期/],
+    ['ta.lowest(bar_index + 1)', /动态/],
+    ['ta.highest(2)[5001]', /历史偏移/],
+    ['ta.lowest(2)[bar_index]', /历史偏移/],
+    ['ta.ema(close, 2)[1][1]', /历史引用/],
+    ['ta.macd(close, 2, 3, 1)[1]', /元组/],
+  ]) await assert.rejects(runPine(script(`plot(${expr})`), bars.slice(0, 3)), error, expr)
+  const body = Array.from({ length: 201 }, (_, i) => `x${i} = (close + ${i})[5000]`).join('\n')
+  await assert.rejects(runPine(script(body), bars.slice(0, 1)), /历史缓存/)
 })
 
 test('default Range Filter computes each band, fill, colour and reversal', async () => {

@@ -41,7 +41,7 @@ export function prepare(source) {
       if (
         functions.has(s.name) ||
         builtinArgs.has(s.name) ||
-        aliases.has(s.name) ||
+        (program.version === 4 && aliases.has(s.name)) ||
         new Map(s.params.map((k) => [k, null])).size !== s.params.length
       )
         throw Error('重复或冲突的函数定义 ' + s.name)
@@ -78,6 +78,17 @@ export function prepare(source) {
       if (!fn && !builtinArgs.has(n.name)) fail('不支持的函数 ' + n.name)
       if (drawing.has(n.name) && !top) fail(n.name + ' 仅支持全局绘图或声明')
       if (n.name === 'indicator' || n.name === 'study') declarations++
+      if (n.name === 'ta.bb' && n.named.has('series')) {
+        if (n.named.has('source')) fail('重复参数 series')
+        n.named.set('source', n.named.get('series'))
+        n.named.delete('series')
+      }
+      if (
+        (n.name === 'ta.highest' || n.name === 'ta.lowest') &&
+        n.args.length + n.named.size === 1 &&
+        !n.named.has('source')
+      )
+        n.args.unshift({ kind: 'name', name: n.name === 'ta.highest' ? 'high' : 'low' })
       let positional, allowed
       if (fn) positional = allowed = fn.params
       else {
@@ -137,8 +148,8 @@ export function prepare(source) {
       return
     }
     if (n.kind === 'history') {
-      if (n.a.kind !== 'name') fail('仅支持变量或行情序列的历史引用')
-      offsets.set(n.a.name, Math.max(offsets.get(n.a.name) ?? 0, n.offset))
+      if (['history', 'literal', 'tuple'].includes(n.a.kind)) fail('不支持该历史引用')
+      if (n.a.kind === 'name') offsets.set(n.a.name, Math.max(offsets.get(n.a.name) ?? 0, n.offset))
     }
     for (const key of ['a', 'b', 'test', 'yes', 'no']) if (n[key]) expr(n[key], scope, line)
     for (const item of n.items ?? []) expr(item, scope, line)
@@ -169,6 +180,8 @@ export function prepare(source) {
           block(b.body, new Map(scope), false)
         }
       } else {
+        if (s.kind === 'assign' && s.names.length > 1 && (s.persistent || s.dataType || s.update))
+          throw Error(`Pine 第 ${s.line} 行：元组只支持用 = 声明新变量`)
         expr(
           s.value,
           scope,
@@ -178,6 +191,7 @@ export function prepare(source) {
         )
         if (s.kind === 'assign')
           for (const name of s.names) {
+            if (name === '_' && !s.update) continue
             if (market.has(name)) throw Error('暂不支持覆盖内建行情变量 ' + name)
             if (s.update && !scope.has(name)) throw Error('找不到可重赋值变量 ' + name)
             if (!s.update && scope.has(name)) throw Error('重复声明变量 ' + name)

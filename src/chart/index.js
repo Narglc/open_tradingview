@@ -3,22 +3,22 @@ import {
   ColorType, CrosshairMode, LineStyle, createSeriesMarkers,
 } from 'lightweight-charts'
 import { computeBuiltin, UP, DOWN } from './builtins.js'
-import { quoteDecimals } from '../ui.js'
+import { quotePrecision } from '../ui.js'
 import { createLegend } from './legend.js'
 import { createDrawings } from './drawings.js'
 import { drawingPrimitive } from './graphics.js'
 import { exportChartPng } from './snapshot.js'
 import { createStudy, markersFor } from './studies.js'
-import { restoreRange } from './viewport.js'
+import { candleAtTime, centeredRange, restoreRange, watchHistoryEdges } from './viewport.js'
 import './chart.css'
 
 const modes = { candles: CandlestickSeries, bars: BarSeries, line: LineSeries, area: AreaSeries }
-const basePriceFormat = { type: 'price', precision: 2, minMove: 0.01 }
+const basePriceFormat = quoteFormat(2)
+const rightOffset = 4
+const minBarSpacing = 0.01
 
-function quoteFormat(price) {
-  if (!price || !Number.isFinite(price)) return basePriceFormat
-  const precision = Math.min(12, Math.max(2, 3 - Math.floor(Math.log10(Math.abs(price)))))
-  return { type: 'price', precision, minMove: 10 ** -precision }
+function quoteFormat(precision) {
+  return { type: 'price', precision, minMove: 1 / 10 ** precision }
 }
 
 export function createTerminalChart(container, callbacks = {}) {
@@ -42,7 +42,7 @@ export function createTerminalChart(container, callbacks = {}) {
       vertLine: { color: '#8694aa', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#39445a' },
       horzLine: { color: '#8694aa', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#39445a' },
     },
-    timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 4, borderColor: '#2a3241', minBarSpacing: 0.01 },
+    timeScale: { timeVisible: true, secondsVisible: false, rightOffset, borderColor: '#2a3241', minBarSpacing },
     rightPriceScale: { borderColor: '#2a3241', minimumWidth: 68, scaleMargins: { top: 0.12, bottom: 0.08 } },
     handleScale: true, handleScroll: true,
   })
@@ -50,6 +50,27 @@ export function createTerminalChart(container, callbacks = {}) {
   mainPane.setPreserveEmptyPane(true)
   mainPane.setStretchFactor(3.6)
   const scale = chart.timeScale()
+  const pin = document.createElement('div')
+  pin.className = 'otv-chart-pin'
+  pin.hidden = true
+  const stamp = document.createElement('time')
+  pin.append(stamp)
+  root.append(pin)
+  let pinnedTime = null
+  function positionPin() {
+    if (pinnedTime === null || disposed) return
+    const x = scale.timeToCoordinate(pinnedTime)
+    const width = scale.width()
+    pin.hidden = x == null || x < 0 || x >= width
+    if (pin.hidden) return
+    pin.style.left = Math.round(x) + 'px'
+    pin.style.bottom = scale.height() + 'px'
+    // Keep the time label inside the plot even near the two edges.
+    const half = stamp.offsetWidth / 2
+    stamp.style.left = (Math.max(half, Math.min(x, width - half)) - x) + 'px'
+  }
+  scale.subscribeVisibleLogicalRangeChange(positionPin)
+  scale.subscribeSizeChange(positionPin)
   const records = new Map()
   let candles = []
   let timeIndex = new Map()
@@ -63,7 +84,10 @@ export function createTerminalChart(container, callbacks = {}) {
   let applying = false
   let hoverTime = null
   let hoverIndex = null
+  let hoverPaused = false
+  let pointerX, pointerY
   let mode = 'candles'
+  let priceFormat = basePriceFormat
   let priceSeries
   let priceMarkers
   let paintDrawings = () => {}
@@ -77,7 +101,7 @@ export function createTerminalChart(container, callbacks = {}) {
   })
 
   function addPriceSeries() {
-    const options = { priceFormat: quoteFormat(candles.at(-1)?.close), priceLineColor: '', priceLineWidth: 1 }
+    const options = { priceFormat, priceLineColor: '', priceLineWidth: 1 }
     if (mode === 'line') Object.assign(options, { color: '#6a9dff', lineWidth: 2 })
     else if (mode === 'area') Object.assign(options, { lineColor: '#6a9dff', topColor: 'rgba(72,124,236,0.34)', bottomColor: 'rgba(72,124,236,0.02)', lineWidth: 2 })
     else Object.assign(options, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false })
@@ -110,6 +134,7 @@ export function createTerminalChart(container, callbacks = {}) {
   function syncLegends() {
     frame = 0
     if (disposed) return
+    positionPin()
     const top = root.getBoundingClientRect().top
     for (const { pane, element } of groups) {
       const target = pane.getHTMLElement()
@@ -129,12 +154,14 @@ export function createTerminalChart(container, callbacks = {}) {
     groups = []
     legends = []
     for (const study of studies) {
-      const { pane } = records.get(study.id)
+      // Keep the controls reachable when the study's own pane has no height.
+      const pane = study.visible === false ? mainPane : records.get(study.id).pane
       let group = groups.find(g => g.pane === pane)
       if (!group) {
         const element = document.createElement('div')
         element.className = 'otv-chart-legends'
         element.style.visibility = 'hidden'
+        element.addEventListener('click', pauseHover, { capture: true })
         group = { pane, element }
         groups.push(group)
         root.append(element)
@@ -146,12 +173,27 @@ export function createTerminalChart(container, callbacks = {}) {
     queueLayout()
   }
 
+  function setReadout(time, pinned = false) {
+    const index = timeIndex.get(time) ?? candleAtTime(candles, time)
+    for (const legend of legends) legend.update(index >= 0 ? index : candles.length - 1)
+    const selected = pinned && index >= 0 ? candles[index].time : null
+    if (selected === pinnedTime) return
+    pinnedTime = selected
+    if (selected === null) {
+      pin.hidden = true
+      return
+    }
+    stamp.dateTime = new Date(selected * 1000).toISOString()
+    stamp.textContent = stamp.dateTime.slice(5, 16).replace('T', ' ') + ' UTC'
+    positionPin()
+  }
+
   function updateHover(time, force = false) {
     const index = timeIndex.get(time) ?? null
     hoverTime = index == null ? null : time
     if (index === hoverIndex && !force) return
     hoverIndex = index
-    for (const legend of legends) legend.update(index ?? candles.length - 1)
+    setReadout(hoverTime)
     callbacks.onCrosshair?.(index)
   }
 
@@ -162,9 +204,29 @@ export function createTerminalChart(container, callbacks = {}) {
   }
 
   function crosshair(event) {
-    if (applying || disposed) return
+    if (applying || disposed || hoverPaused) return
     updateHover(event.time)
     if (drawings.pending) drawings.move(pointAt(event))
+  }
+  function pauseHover() {
+    chart.clearCrosshairPosition()
+    if (!hoverPaused) {
+      hoverPaused = true
+      chart.applyOptions({ crosshair: { mode: CrosshairMode.Hidden } })
+    }
+    updateHover(null)
+  }
+  function trackPointer(event) {
+    if (!event.isTrusted) return
+    const moved = event.clientX !== pointerX || event.clientY !== pointerY
+    pointerX = event.clientX
+    pointerY = event.clientY
+    // Moving a legend or closing a dialog generates native enter/hover events at
+    // the click position. Only resume on a physical move or a new press.
+    if (!hoverPaused || (!moved && event.type !== 'pointerdown') || !canvas.contains(event.target)) return
+    chart.clearCrosshairPosition()
+    chart.applyOptions({ crosshair: { mode: CrosshairMode.Normal } })
+    hoverPaused = false
   }
   // The library coalesces rapid clicks before testing their distance. Read
   // distinct pointer releases here so two distant taps always place two points.
@@ -207,12 +269,18 @@ export function createTerminalChart(container, callbacks = {}) {
     else callbacks.onInspectBar?.(timeIndex.get(point.time))
   }
   const input = new AbortController()
+  const interruptGesture = callbacks.onHistoryEdge
+    ? watchHistoryEdges(canvas, scale, () => candles, callbacks.onHistoryEdge, input.signal)
+    : null
   const listen = (name, handler) => canvas.addEventListener(name, handler, { signal: input.signal, passive: true })
   listen('pointerdown', pointerDown)
   listen('pointermove', checkDrag)
   listen('pointerup', pointerUp)
   listen('pointercancel', () => { press = null })
   listen('pointerleave', () => { press = null })
+  for (const name of ['pointermove', 'pointerdown']) {
+    window.addEventListener(name, trackPointer, { capture: true, passive: true, signal: input.signal })
+  }
   window.addEventListener('storage', event => drawings.storageChanged(event.key), { signal: input.signal })
   chart.subscribeCrosshairMove(crosshair)
 
@@ -232,27 +300,111 @@ export function createTerminalChart(container, callbacks = {}) {
     if (disposed) throw Error('图表已关闭')
     return exportChartPng(chart, market, groups)
   }
-  function fit() { if (candles.length) scale.fitContent() }
+  // Lightweight Charts applies logical ranges on its next animation frame.
+  // A focus/zoom and a data refresh in the same turn must compose in order.
+  let pendingRange = null
+  let rangeFrame = 0
+  let anchoredPlot = null
+  function visibleRange() { return pendingRange ?? scale.getVisibleLogicalRange() }
+  function getViewTime(preferredTime) {
+    if (!candles.length) return null
+    const { from, to } = visibleRange() ?? { from: 0, to: candles.length - 1 }
+    const selected = timeIndex.get(preferredTime)
+    if (selected >= from && selected <= to) return preferredTime
+    // Keep the visual center even when part of the viewport is empty.
+    const center = Math.round((from + to) / 2)
+    return candles[Math.max(0, Math.min(candles.length - 1, center))].time
+  }
+  function showRange(range, anchorWidth = 0) {
+    interruptGesture?.()
+    const width = scale.width()
+    if (anchorWidth && width && width !== anchorWidth) {
+      // Older prices can widen the labels at the right. Keep both the left
+      // edge and the pixels per candle when the plot gives up that space.
+      const bars = Math.max(2, (range.to - range.from + 1) * width / anchorWidth)
+      range = { from: range.from, to: range.from + bars - 1 }
+    }
+    anchoredPlot = anchorWidth && width ? { width, hostWidth: root.clientWidth } : null
+    pendingRange = range
+    scale.setVisibleLogicalRange(range)
+    cancelAnimationFrame(rangeFrame)
+    rangeFrame = requestAnimationFrame(() => {
+      pendingRange = null
+      interruptGesture?.()
+    })
+  }
+  function resizedPlot(width) {
+    const prior = anchoredPlot
+    if (!prior || width === prior.width) return
+    anchoredPlot = null
+    if (!width || root.clientWidth !== prior.hostWidth) return
+    const range = visibleRange()
+    if (!range) return
+    // Measure the current view in case the user has panned since setData.
+    const bars = pendingRange ? range.to - range.from + 1 : prior.width / scale.options().barSpacing
+    showRange({ from: range.to - bars + 1, to: range.to }, prior.width)
+  }
+  scale.subscribeSizeChange(resizedPlot)
+  function fit() {
+    if (candles.length) showRange({ from: 0, to: candles.length - 1 + rightOffset })
+  }
   function setVisibleBars(n) {
     if (n === 'all' || n === Infinity) { fit(); return }
     const count = Number(n)
     if (!candles.length || !Number.isFinite(count) || count < 1) return
     const to = candles.length - 0.5
-    scale.setVisibleLogicalRange({ from: to - Math.min(candles.length, Math.round(count)), to })
+    showRange({ from: to - Math.min(candles.length, Math.round(count)), to })
+  }
+  function defaultBars() {
+    return Math.max(30, Math.min(140, Math.round((root.clientWidth - 68) / 8)))
+  }
+  function zoom(factor) {
+    if (disposed || !candles.length || !Number.isFinite(factor) || factor <= 0 || factor === 1) return
+    const range = visibleRange()
+    if (!range) return
+    const bars = (range.to - range.from + 1) / factor
+    const limit = Math.max(2, scale.width() / minBarSpacing)
+    showRange(centeredRange((range.from + range.to) / 2, Math.max(2, Math.min(limit, bars))))
+  }
+  function focusTime(epochSeconds) {
+    const index = candleAtTime(candles, epochSeconds)
+    if (disposed || index < 0) return false
+    const range = visibleRange()
+    const bars = range ? range.to - range.from + 1 : defaultBars()
+    // Even a one-candle result gets context on both sides. Avoid stretching a
+    // candle across the pane or losing a short page in an old, very wide view.
+    const count = candles.length < 30 ? 30 : Math.max(3, Math.min(candles.length, bars))
+    pauseHover()
+    mainPane.priceScale('right').setAutoScale(true)
+    showRange(centeredRange(index, count))
+    return true
   }
   function reset() {
+    if (disposed) return
+    pauseHover()
     for (const pane of chart.panes()) pane.priceScale('right').setAutoScale(true)
     if (!candles.length) return
-    const count = Math.min(candles.length, Math.max(30, Math.min(140, Math.round((root.clientWidth - 68) / 8))))
-    scale.setVisibleLogicalRange({ from: candles.length - count - 0.5, to: candles.length + 3.5 })
+    const count = Math.min(candles.length, defaultBars())
+    showRange({ from: candles.length - count - 0.5, to: candles.length - 0.5 + rightOffset })
   }
 
-  function setData({ candles: next = [], symbol, interval, exchange, studies: requested }) {
+  function manualPriceRange(pane) {
+    const axis = pane.priceScale('right')
+    return axis.options().autoScale ? null : axis.getVisibleRange()
+  }
+  function restoreManualPrice(pane, saved) {
+    // Removing the last series on a scale implicitly re-enables autoscale.
+    if (saved && pane.priceScale('right').options().autoScale) pane.priceScale('right').setVisibleRange(saved)
+  }
+
+  function setData({ candles: next = [], symbol, interval, exchange, studies: requested, followLatest = true }) {
     if (disposed) return
+    interruptGesture?.()
     const key = JSON.stringify([exchange, symbol, interval])
     const same = key === identity
     const nextIndex = new Map(next.map((c, i) => [c.time, i]))
-    const range = same ? restoreRange(scale.getVisibleLogicalRange(), candles, next, nextIndex) : null
+    const range = same ? restoreRange(visibleRange(), candles, next, nextIndex, followLatest) : null
+    const anchorWidth = range && (!followLatest || next[0].time < candles[0].time) ? scale.width() : 0
     const nextStudies = requested ?? ['volume', 'rsi'].map(id => ({ id, visible: true, ...computeBuiltin(id, {}, next) }))
     applying = true
     try {
@@ -265,16 +417,21 @@ export function createTerminalChart(container, callbacks = {}) {
           records.delete(id)
         }
       }
-      const priceFormat = quoteFormat(next.at(-1)?.close)
-      const precision = Math.max(priceFormat.precision, quoteDecimals[symbol] ?? 0)
-      const quoteUnitFormat = { type: 'price', precision, minMove: 10 ** -precision }
+      const close = next.at(-1)?.close
+      const precision = quotePrecision(symbol, close)
+      priceFormat = quoteFormat(quotePrecision(symbol, close, true))
+      const quoteUnitFormat = quoteFormat(precision)
       candles = next
       studies = nextStudies.map(s => s.format === 'price' ? { ...s, precision } : s)
       timeIndex = nextIndex
       identity = key
       market = { symbol, interval, exchange }
       priceSeries.applyOptions({ priceFormat })
-      if (!same) scale.applyOptions({ secondsVisible: /^\d+s$/i.test(interval || '') })
+      if (!same || scale.options().shiftVisibleRangeOnNewBar !== followLatest) {
+        // The native scroll gesture also keeps a starting offset. Let the
+        // library compensate it when a newer history page arrives mid-drag.
+        scale.applyOptions({ secondsVisible: /^\d+s$/i.test(interval || ''), shiftVisibleRangeOnNewBar: followLatest })
+      }
       writePrices()
       let nextPaneIndex = 1
       for (const study of studies) {
@@ -291,13 +448,16 @@ export function createTerminalChart(container, callbacks = {}) {
         if (!study.overlay) {
           const index = record.pane.paneIndex()
           if (index !== nextPaneIndex) chart.swapPanes(index, nextPaneIndex)
+          record.pane.setVisible(study.visible !== false)
           nextPaneIndex++
         }
         const paneFormat = study.format === 'price' ? quoteUnitFormat : basePriceFormat
+        const manual = same && !study.overlay ? manualPriceRange(record.pane) : null
         record.update(study, candles, timeIndex, study.overlay ? priceFormat : paneFormat)
+        restoreManualPrice(record.pane, manual)
       }
       buildLegends()
-      if (range) scale.setVisibleLogicalRange(range)
+      if (range) showRange(range, anchorWidth)
       else reset()
       if (same) drawings.reconcile()
       else drawings.select(key)
@@ -308,7 +468,9 @@ export function createTerminalChart(container, callbacks = {}) {
   function setMode(next) {
     const canonical = ({ candlestick: 'candles', candle: 'candles', bar: 'bars' })[next] || next
     if (!Object.hasOwn(modes, canonical) || canonical === mode || disposed) return
-    const range = scale.getVisibleLogicalRange()
+    interruptGesture?.()
+    const range = visibleRange()
+    const manual = manualPriceRange(mainPane)
     press = null
     drawings.cancel()
     priceMarkers.detach()
@@ -317,14 +479,19 @@ export function createTerminalChart(container, callbacks = {}) {
     mode = canonical
     addPriceSeries()
     writePrices()
-    if (range) scale.setVisibleLogicalRange(range)
+    restoreManualPrice(mainPane, manual)
+    if (range) showRange(range)
   }
 
   function destroy() {
     if (disposed) return
     disposed = true
     cancelAnimationFrame(frame)
+    cancelAnimationFrame(rangeFrame)
     paneObserver.disconnect()
+    scale.unsubscribeVisibleLogicalRangeChange(positionPin)
+    scale.unsubscribeSizeChange(positionPin)
+    scale.unsubscribeSizeChange(resizedPlot)
     chart.unsubscribeCrosshairMove(crosshair)
     input.abort()
     chart.remove()
@@ -334,5 +501,5 @@ export function createTerminalChart(container, callbacks = {}) {
     timeIndex.clear()
   }
 
-  return { setData, fit, reset, destroy, setMode, setTool, undoDrawing, clearDrawings, exportPng, setVisibleBars }
+  return { setData, fit, reset, zoom, focusTime, getViewTime, setReadout, destroy, setMode, setTool, undoDrawing, clearDrawings, exportPng, setVisibleBars }
 }

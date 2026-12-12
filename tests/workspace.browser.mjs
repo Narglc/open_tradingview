@@ -3,6 +3,8 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { verifyWorkbench } from './workbench.browser.mjs'
 import { verifyStudyChanges } from './study-changes.browser.mjs'
+import { verifyHistory } from './history.browser.mjs'
+import { verifyIndicatorWorkflow } from './indicator-workflow.browser.mjs'
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const base = process.env.APP_URL || 'http://127.0.0.1:18765'
@@ -181,6 +183,8 @@ try {
   assert.deepEqual(faults, [])
   await verifyWorkbench(browser, base, shots)
   await verifyStudyChanges(browser, base)
+  await verifyHistory(browser, base)
+  await verifyIndicatorWorkflow(browser, base, shots)
   console.log(
     'Workspace checks passed, including mobile, parameters, duplicates, paste, errors and persistence.',
   )

@@ -49,7 +49,6 @@ export function createLegend(study, callbacks) {
     values.append(item)
     return number
   })
-  row.append(values)
   const buttons = document.createElement('span')
   buttons.className = 'otv-chart-buttons'
   for (const [name, icon, callback] of [
@@ -59,7 +58,8 @@ export function createLegend(study, callbacks) {
   ]) {
     if (callback) buttons.append(control(`${name} ${study.title}`, icon, () => callback(study.id)))
   }
-  row.append(buttons)
+  // Leaving the canvas resets the readout, so keep variable-width values after the controls.
+  row.append(buttons, values)
   return {
     row,
     update(index) {

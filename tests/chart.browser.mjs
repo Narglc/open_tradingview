@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'vite'
+import { chartProbe, checkViewport } from './chart-viewport.browser.mjs'
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const cacheDir = await mkdtemp(join(tmpdir(), 'otv-chart-vite-'))
 let vite, browser
@@ -12,7 +13,7 @@ try {
   vite = await createServer({
     configFile: false, cacheDir, logLevel: 'error', optimizeDeps: { entries: [], include: ['lightweight-charts'] },
     server: { host: '127.0.0.1', port: 0, hmr: false },
-    plugins: [{ name: 'chart-fixture', configureServer(server) {
+    plugins: [chartProbe, { name: 'chart-fixture', configureServer(server) {
       server.middlewares.use('/chart-fixture', (_, res) => {
         res.setHeader('content-type', 'text/html')
         res.end('<meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0}#host{width:100vw;height:90vh}</style><div id="host"></div>')
@@ -21,6 +22,7 @@ try {
   })
   await vite.listen()
   browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE })
+  await checkViewport(browser, vite.resolvedUrls.local[0] + 'chart-fixture')
   const page = await browser.newPage({ viewport: { width: 980, height: 720 }, deviceScaleFactor: 1.5 })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
@@ -34,7 +36,11 @@ try {
     })
     window.events = []
     window.terminal = createTerminalChart(document.querySelector('#host'), {
-      onCrosshair: i => { window.index = i },
+      onCrosshair: i => {
+        window.index = i
+        window.crosshairCalls = (window.crosshairCalls || 0) + 1
+        if (window.overrideTime !== undefined) terminal.setReadout(window.overrideTime)
+      },
       onSettings: id => events.push(['settings', id]),
       onToggle: id => events.push(['toggle', id]),
       onRemove: id => events.push(['remove', id]),
@@ -59,6 +65,11 @@ try {
   const rsiValues = await rsi.locator('b').allTextContents()
   assert.equal(rsiValues.length, 2)
   rsiValues.forEach(value => assert.match(value, /^\d+\.\d{2}$/))
+  const hideRsi = rsi.getByRole('button', { name: /^隐藏/ })
+  const buttonX = (await hideRsi.boundingBox()).x
+  await page.evaluate(() => terminal.setReadout(bars[0].time))
+  assert.equal((await hideRsi.boundingBox()).x, buttonX, 'warm-up dashes must not move controls under the pointer')
+  await page.evaluate(() => terminal.setReadout(null))
   const rsiBox = await rsi.boundingBox()
   const volumeBox = await page.locator('[data-study-id="volume"]').boundingBox()
   assert.ok(rsiBox.y > volumeBox.y && volumeBox.y > 180, 'default pane order and height')
@@ -78,7 +89,16 @@ try {
   await page.mouse.move(460, rsiBox.y + 32)
   assert.ok(await index() > reference)
   const hoverText = await rsi.locator('b').first().textContent()
+  await page.evaluate(() => { window.overrideTime = bars[140].time })
   await page.mouse.move(350, 130)
+  const overridden = await rsi.locator('b').first().textContent()
+  const calls = await page.evaluate(() => crosshairCalls)
+  await page.evaluate(() => { delete window.overrideTime; terminal.setReadout(bars[140].time) })
+  assert.equal(await rsi.locator('b').first().textContent(), overridden, 'external callback can override the native readout')
+  await page.evaluate(() => terminal.setReadout(bars[window.index].time))
+  assert.notEqual(await rsi.locator('b').first().textContent(), overridden)
+  assert.equal(await page.evaluate(() => crosshairCalls), calls, 'setReadout does not invoke the crosshair callback')
+  assert.equal(await index(), reference, 'setReadout leaves crosshair on its original candle')
   assert.notEqual(await rsi.locator('b').first().textContent(), hoverText)
 
   await page.mouse.move(450, 140)
@@ -188,8 +208,10 @@ try {
   await page.goto(vite.resolvedUrls.local[0])
   await page.waitForSelector('body[data-ready="true"]')
   assert.deepEqual(await rsi.locator('b').allTextContents(), ['50.00', '50.00'])
+  assert.deepEqual(await chartQuote(page), ['Candlestick', '0.0000042789'], 'keep extra decimals on tiny quotes')
   const basis = page.locator('[data-study-id="boll"] b').first()
   assert.equal(Number(await basis.textContent()), tiny)
+  await checkStudyVisibility(page, frame)
   const edit = id => page.locator(`[data-study-id="${id}"]`).getByRole('button', { name: /^设置/ }).click()
   const apply = () => page.getByRole('button', { name: '应用参数' }).click()
   await edit('rsi')
@@ -232,10 +254,92 @@ try {
   const pineLegend = page.locator('.otv-chart-legend').filter({ hasText: '微小动量' })
   await pineLegend.waitFor()
   assert.equal(await pineLegend.locator('b').textContent(), '0.00001234')
+  await checkQuotePrecision(page, candles)
   assert.deepEqual(errors, [])
   console.log('Chromium chart interaction checks passed')
 } finally {
   await browser?.close()
   await vite?.close()
   await rm(cacheDir, { recursive: true, force: true })
+}
+
+async function checkStudyVisibility(page, paint) {
+  const heights = () => page.evaluate(() => fixtureChart.panes().map(p => p.getHTMLElement().getBoundingClientRect().height))
+  const legend = id => page.locator(`[data-study-id="${id}"]`)
+  const toggle = async (id, action) => {
+    await legend(id).getByRole('button', { name: new RegExp('^' + action) }).click()
+    await paint()
+  }
+  await paint()
+  const initial = await heights()
+  const divider = (await legend('rsi').boundingBox()).y - 6
+  await page.mouse.move(200, divider)
+  await page.mouse.down()
+  await page.mouse.move(200, divider - 30, { steps: 10 })
+  await page.mouse.up()
+  await paint()
+  const resized = await heights()
+  assert.ok(resized[1] > initial[1] + 15)
+
+  await toggle('rsi', '隐藏')
+  const hidden = await heights()
+  assert.equal(hidden[1], 0, 'hidden RSI releases its pane')
+  assert.ok(hidden[0] > resized[0] && hidden[2] > resized[2])
+  assert.equal(await page.locator('[data-inspector-study="rsi"]').count(), 0)
+  assert.equal(await legend('rsi').locator('b').count(), 0)
+  await toggle('volume', '隐藏')
+  assert.deepEqual((await heights()).slice(1), [0, 0])
+  await toggle('boll', '隐藏')
+  assert.ok((await heights())[0] > hidden[0], 'hiding an overlay keeps the main plot')
+  await toggle('boll', '显示')
+  await toggle('volume', '显示')
+  await toggle('rsi', '显示')
+  assert.deepEqual(await heights(), resized, 'restoring in reverse order retains resized heights')
+  assert.ok((await legend('rsi').boundingBox()).y < (await legend('volume').boundingBox()).y)
+  assert.deepEqual(await legend('rsi').locator('b').allTextContents(), ['50.00', '50.00'])
+
+  await toggle('rsi', '隐藏')
+  await page.reload()
+  await page.waitForSelector('body[data-ready="true"]')
+  await paint()
+  assert.equal((await heights())[1], 0, 'a saved hidden pane starts collapsed')
+  await page.getByRole('button', { name: '指标', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '已添加', exact: true }).click()
+  await dialog.getByRole('button', { name: '显示 RSI', exact: true }).click()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await paint()
+  assert.deepEqual(await heights(), initial, 'restoring from the indicator list uses the original pane order')
+  assert.equal(await page.locator('[data-inspector-study="rsi"]').count(), 1)
+}
+
+function chartQuote(page) {
+  return page.evaluate(() => {
+    const [price] = fixtureChart.panes()[0].getSeries()
+    const last = price.data().at(-1)
+    return [price.seriesType(), price.priceFormatter().format(last.close ?? last.value)]
+  })
+}
+
+async function checkQuotePrecision(page, candles) {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const quotes = { SOL: '56.987', XRP: '2.1234', DOGE: '0.12345', LINK: '11.230' }
+  await page.route('**/api/market?**', route => {
+    const symbol = new URL(route.request().url()).searchParams.get('symbol')
+    if (!quotes[symbol]) return route.fallback()
+    const close = Number(quotes[symbol])
+    return route.fulfill({ json: {
+      symbol, interval: '5m', exchange: 'TEST', mode: 'snapshot', asOf: candles.at(-1).time, quotes: [],
+      candles: candles.map(({ time, volume }) => ({ time, volume, open: close, high: close, low: close, close })),
+    } })
+  })
+  for (const [symbol, expected] of Object.entries(quotes)) {
+    await page.getByRole('button', { name: '查看 ' + symbol + ' 行情' }).click()
+    await page.waitForSelector('body[data-ready="true"]')
+    assert.equal(await page.locator('#inspector-panel [data-field="close"]').textContent(), expected)
+    for (const type of ['Candlestick', 'Line', 'Area', 'Bar']) {
+      assert.deepEqual(await chartQuote(page), [type, expected], symbol + ' chart and inspector quote precision')
+      await page.locator('#chart-mode').click()
+    }
+  }
 }

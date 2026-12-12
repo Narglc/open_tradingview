@@ -23,6 +23,10 @@ const paths = {
     '<path d="M6 3v4m0 10v4m6-19v8m0 6v6m6-19v3m0 8v6"/><rect x="4" y="7" width="4" height="10" rx=".7"/><rect x="10" y="10" width="4" height="6" rx=".7"/><rect x="16" y="6" width="4" height="8" rx=".7"/>',
   watchlist: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z"/><path d="M8 8h8m-8 3h6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  older: '<path d="m10 6-6 6 6 6m8-12-6 6 6 6"/>',
+  toEnd: '<path d="m6 6 6 6-6 6m12-12v12"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5m10-5v5M3 10h18m-13 5h3"/>',
   close: '<path d="m6 6 12 12m0-12L6 18"/>',
   activity: '<path d="M3 12h4l3-7 4 14 3-8 2 1h2"/>',
   range: '<path d="M3 7v10m18-10v10M4 12h16"/>',
@@ -91,10 +95,23 @@ export function coin(symbol) {
   node.setAttribute('aria-hidden', 'true')
   return node
 }
-export const quoteDecimals = { BTC: 2, ETH: 2, SOL: 3, XRP: 4, DOGE: 5, LINK: 3 }
+const quoteDecimals = { BTC: 2, ETH: 2, SOL: 3, XRP: 4, DOGE: 5, LINK: 3 }
+export function quotePrecision(symbol, value, raw = false) {
+  const tickDigits = quoteDecimals[symbol] ?? 2
+  if (!Number.isFinite(value) || value <= 0) return tickDigits
+  // Use the instrument's stable tick size unless it leaves fewer than four
+  // significant digits. Never infer a wide price axis from floating-point noise.
+  const minimum = 3 - Math.floor(Math.log10(value))
+  if (minimum <= tickDigits) return tickDigits
+  let digits = Math.min(12, minimum)
+  if (raw) {
+    while (digits < 12 && Number(value.toFixed(digits)) !== value) digits++
+  }
+  return digits
+}
 export function price(value, symbol) {
   if (!Number.isFinite(value)) return '—'
-  const decimals = quoteDecimals[symbol] ?? 2
+  const decimals = quotePrecision(symbol, value, true)
   return value.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
 }
 export function percentage(value) {

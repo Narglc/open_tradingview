@@ -186,6 +186,13 @@
 .settings-form {
   padding: 6px 0 0;
 }
+.history-date-form > label {
+  display: grid;
+  gap: 8px;
+  padding: 18px;
+  color: var(--soft);
+}
+.history-date-form input { padding: 8px 10px; color-scheme: dark; }
 .setting-row {
   padding: 9px 18px;
   gap: 12px;
@@ -214,7 +221,21 @@
 }
 .settings-form .dialog-actions {
   margin-top: 8px;
+  flex-wrap: wrap;
 }
+.catalog-name .study-fault { color: #ffb780; }
+.reset-settings { color: var(--soft); font-size: 12px; margin-right: auto; padding-block: 8px; }
+.reset-settings:hover { color: var(--mint); }
+.plot-styles {
+  border-top: 1px solid var(--line);
+  margin: 6px 18px 0;
+}
+.plot-styles summary { padding: 12px 0 6px; color: var(--text); cursor: pointer; font-size: 12px; }
+.plot-row { padding: 5px 0; justify-content: flex-end; gap: 8px; }
+.plot-row span { margin-right: auto; }
+.plot-row small { color: var(--muted); }
+.plot-row select { width: 80px; }
+.setting-row.plot-row input[type='color'] { width: 44px; padding: 1px 4px; cursor: pointer; }
 .settings-form .empty-list {
   margin: 0 12px;
 }
@@ -231,26 +252,64 @@
   text-decoration: none;
   font-size: 11px;
 }
-.pine-source {
-  display: block;
-  margin: 0 16px 12px;
-  width: calc(100% - 32px);
+.source-editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  margin: 0 16px;
   height: min(47dvh, 420px);
   min-height: 165px;
   resize: vertical;
-  white-space: pre;
-  overflow: auto;
-  tab-size: 4;
+  overflow: hidden;
   border: 1px solid #2c3a49;
+  border-radius: 6px;
   background: #10151c;
+}
+.source-editor:focus-within { border-color: #4e9986; }
+.pine-source, .source-lines {
+  white-space: pre;
+  padding: 12px 10px;
+  margin: 0;
+  font: 12px/20px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.source-lines {
+  color: var(--muted);
+  border-right: 1px solid var(--hair);
+  background: var(--surface);
+  text-align: right;
+  min-width: 38px;
+  overflow: hidden;
+  user-select: none;
+  padding-bottom: 32px;
+}
+.pine-source {
   color: #c2e2d7;
-  font:
-    12px/1.65 'IBM Plex Mono',
-    ui-monospace,
-    SFMono-Regular,
-    Consolas,
-    monospace;
-  padding: 12px;
+  min-width: 0;
+  overflow: auto;
+  resize: none;
+  tab-size: 4;
+  border: 0;
+  border-radius: 0;
+}
+.pine-source:focus { outline: none; }
+.editor-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  margin: 6px 16px 10px;
+  font: 11px/1.5 'IBM Plex Mono', monospace;
+}
+.editor-info span:last-child { margin-left: auto; }
+.editor-revert { color: var(--mint); }
+@media (max-width: 480px) {
+  .source-editor { margin-inline: 8px; }
+  .editor-toolbar { padding-inline: 10px; }
+  .editor-toolbar select { max-width: 65%; }
+  .editor-info { margin-inline: 9px; }
+  .source-lines { padding-inline: 5px; min-width: 25px; }
+  .pine-dialog .primary-action { flex: none; }
 }
 .keyboard-hint {
   margin-right: auto;

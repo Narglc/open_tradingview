@@ -1,5 +1,5 @@
 import { prepare } from './program.js'
-import { constants, sources, marketValue, ta, withTransparency } from './builtins.js'
+import { comparisonValue, constants, sources, marketValue, ta, withTransparency } from './builtins.js'
 import { draw, inputValue } from './output.js'
 
 const drawing = new Set([
@@ -18,12 +18,17 @@ const number = (x) => {
 }
 const numeric = (x) => (Number.isFinite(x) ? x : null)
 const frame = () => ({ values: new Map(), history: new Map(), calls: new Map(), types: new Map() })
+const comparisons = new Set(['==', '!=', '<', '<=', '>', '>='])
 
 function binary(op, a, b) {
   if (op === 'and')
     return a === false || b === false ? false : a == null || b == null ? null : Boolean(a && b)
   if (op === 'or') return a || b ? true : a == null || b == null ? null : false
   if (a == null || b == null) return null
+  if (comparisons.has(op)) {
+    a = comparisonValue(a)
+    b = comparisonValue(b)
+  }
   switch (op) {
     case '==':
       return a === b
@@ -112,17 +117,26 @@ export function interpret(source, candles, params = {}, context = {}) {
     if (typeof x === 'number' && p.version < 6) return x !== 0
     throw Error('条件表达式需要 bool')
   }
+  function past(f, key, offset, current) {
+    if (!offset) return current
+    const h = f.history.get(key)
+    if (h && h.count >= offset) return h.data[(h.count - offset) % h.data.length]
+    return p.version === 6 && typeof current === 'boolean' ? false : null
+  }
+  function remember(f, key, size, value) {
+    if (!size) return
+    let h = f.history.get(key)
+    if (!h) {
+      historySize += size
+      if (historySize > 1000000) throw Error('历史缓存超限')
+      h = { data: Array(size), count: 0 }
+      f.history.set(key, h)
+    }
+    h.data[h.count++ % size] = value
+  }
   function read(name, f, offset = 0) {
     const owner = f.values.has(name) ? f : global.values.has(name) ? global : null
-    if (owner) {
-      if (!offset) return owner.values.get(name)
-      const h = owner.history.get(name)
-      return h && h.count >= offset
-        ? h.data[(h.count - offset) % h.data.length]
-        : p.version === 6 && typeof owner.values.get(name) === 'boolean'
-          ? false
-          : null
-    }
+    if (owner) return past(owner, name, offset, owner.values.get(name))
     const b = candles[i - offset]
     if (sources.includes(name)) return b ? marketValue(b, name) : null
     if (name === 'bar_index') return i >= offset ? i - offset : null
@@ -133,18 +147,7 @@ export function interpret(source, candles, params = {}, context = {}) {
     throw Error('变量尚未初始化 ' + name)
   }
   function commit(f) {
-    for (const [name, value] of f.values) {
-      const size = p.offsets.get(name)
-      if (!size) continue
-      let h = f.history.get(name)
-      if (!h) {
-        historySize += size
-        if (historySize > 1000000) throw Error('历史缓存超限')
-        h = { data: Array(size), count: 0 }
-        f.history.set(name, h)
-      }
-      h.data[h.count++ % size] = value
-    }
+    for (const [name, value] of f.values) remember(f, name, p.offsets.get(name), value)
   }
   function expr(n, f) {
     charge()
@@ -153,8 +156,15 @@ export function interpret(source, candles, params = {}, context = {}) {
         return n.value
       case 'name':
         return read(n.name, f)
-      case 'history':
-        return read(n.a.name, f, n.offset)
+      case 'history': {
+        if (n.a.kind === 'name') return read(n.a.name, f, n.offset)
+        // Evaluate once on the current bar, even while the requested history is empty.
+        const current = expr(n.a, f)
+        if (Array.isArray(current)) throw Error('元组需要先解包再引用历史')
+        const value = past(f, n, n.offset, current)
+        remember(f, n, n.offset, current)
+        return value
+      }
       case 'tuple':
         return n.items.map((k) => expr(k, f))
       case 'choose':
@@ -176,7 +186,7 @@ export function interpret(source, candles, params = {}, context = {}) {
         }
         const value = binary(n.op, a, expr(n.b, f))
         if (value !== null && n.op === '/' && n.constType === 'int') return Math.trunc(value)
-        if (value == null && p.version === 6 && ['==', '!=', '<', '<=', '>', '>='].includes(n.op))
+        if (value == null && p.version === 6 && comparisons.has(n.op))
           return false
         return value
       }
@@ -272,6 +282,8 @@ export function interpret(source, candles, params = {}, context = {}) {
       if (s.kind === 'assign') {
         if (s.names.length === 1) {
           const name = s.names[0]
+          if (Array.isArray(value)) throw Error('元组需要匹配的多个赋值目标')
+          if (name === '_') continue
           if (s.dataType) f.types.set(name, s.dataType)
           const type = f.types.get(name)
           if (value != null && type) {
@@ -290,7 +302,9 @@ export function interpret(source, candles, params = {}, context = {}) {
           f.values.set(name, value)
         } else {
           if (!Array.isArray(value) || value.length !== s.names.length) throw Error('元组赋值长度不匹配')
-          s.names.forEach((name, j) => f.values.set(name, value[j]))
+          s.names.forEach((name, j) => {
+            if (name !== '_') f.values.set(name, value[j])
+          })
         }
       }
     }

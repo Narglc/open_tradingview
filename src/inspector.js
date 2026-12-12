@@ -1,4 +1,4 @@
-import { button, el, periodName, quoteDecimals } from './ui.js'
+import { button, el, periodName, quotePrecision } from './ui.js'
 
 const fields = [
   ['open', '开盘'], ['high', '最高'], ['low', '最低'], ['close', '收盘'], ['volume', '成交量'],
@@ -7,12 +7,6 @@ const rawNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 })
 const modeLabels = { latest: '最新 K 线', hover: '十字线', manual: '手动选中' }
 const markerLabels = { aboveBar: '上方标记', belowBar: '下方标记', inBar: '柱内标记' }
 const shapeLabels = { arrowUp: '上箭头', arrowDown: '下箭头', circle: '圆点', square: '方块' }
-
-function quotePrecision(symbol, close) {
-  // Match the chart's quote-unit scale even for small MACD differences.
-  const byPrice = Number.isFinite(close) && close > 0 ? 3 - Math.floor(Math.log10(close)) : 2
-  return Math.max(quoteDecimals[symbol] ?? 2, Math.min(12, byPrice))
-}
 
 function studyFormatter(study, priceDigits) {
   const format = study.format ?? (study.title === 'VOLUME' ? 'volume' : '')
@@ -104,7 +98,7 @@ function createStudyGroup(study, priceDigits) {
 }
 
 /** Mount inside a dedicated container. Load inspector.css alongside this module. */
-export function createInspector(container) {
+export function createInspector(container, onReadout) {
   const root = el('section', 'otv-inspector')
   root.setAttribute('aria-label', '数据窗口')
   const empty = el('p', 'inspector-empty', '暂无 K 线数据')
@@ -145,6 +139,7 @@ export function createInspector(container) {
   container.append(root)
 
   let identity = null
+  let historical = false
   let candles = []
   let indexByTime = new Map()
   let manualTime = null
@@ -162,7 +157,7 @@ export function createInspector(container) {
     if (!bar) return
     const selection = hoverTime !== null ? 'hover' : manualTime !== null ? 'manual' : 'latest'
     root.dataset.mode = selection
-    mode.textContent = modeLabels[selection]
+    mode.textContent = historical && selection === 'latest' ? '窗口末根' : modeLabels[selection]
     const iso = new Date(bar.time * 1000).toISOString()
     time.dateTime = iso
     time.textContent = iso.slice(0, 19).replace('T', ' ') + ' UTC'
@@ -176,6 +171,7 @@ export function createInspector(container) {
       cell.textContent = Number.isFinite(number) ? formatter.format(number) : '—'
     }
     for (const study of studyGroups) study.update(index, bar.time)
+    onReadout?.(bar)
   }
 
   function selectBar(index) {
@@ -191,7 +187,13 @@ export function createInspector(container) {
 
   function setHover(indexOrNull) {
     const hovered = Number.isInteger(indexOrNull) ? candles[indexOrNull]?.time ?? null : null
-    if (hovered === hoverTime) return
+    if (hovered === hoverTime) {
+      // The chart resets its legends on pointer leave even after a click has
+      // already cleared the inspector's hover. Reapply the pinned candle.
+      const selected = candles[currentIndex()]
+      if (selected) onReadout?.(selected)
+      return
+    }
     hoverTime = hovered
     update()
   }
@@ -209,6 +211,10 @@ export function createInspector(container) {
   function setData(frame, renderedStudies = []) {
     if (!frame?.candles?.length) return clear()
     const { symbol, interval, exchange } = frame
+    historical = Boolean(frame.historical)
+    latest.textContent = historical ? '末根' : '最新'
+    latest.title = historical ? '回到历史窗口末根' : '回到最新'
+    latest.setAttribute('aria-label', latest.title)
     const key = JSON.stringify([exchange, symbol, interval])
     candles = frame.candles
     indexByTime = new Map(candles.map((bar, i) => [bar.time, i]))
@@ -227,5 +233,9 @@ export function createInspector(container) {
   }
 
   clear()
-  return { setData, setHover, selectBar, clear }
+  return {
+    setData, setHover, selectBar, clear,
+    get selectedBar() { return candles[currentIndex()] },
+    get pinnedTime() { return manualTime },
+  }
 }

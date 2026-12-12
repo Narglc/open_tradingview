@@ -2,10 +2,12 @@ import './terminal.css'
 import './dialogs.css'
 import './inspector.css'
 import { createTerminalChart } from './chart/index.js'
-import { builtinCatalog, computeBuiltin } from './chart/builtins.js'
+import { builtinCatalog, builtinHistory, computeBuiltin } from './chart/builtins.js'
 import { pineExamples, runPine } from './pine/index.js'
 import { createDialogs } from './dialogs.js'
 import { createInspector } from './inspector.js'
+import { styledPlots } from './study-style.js'
+import { barTime, createHistoryView } from './history.js'
 import { createTemplateLibrary, snapshotStudies } from './templates.js'
 import { $, assets, coin, el, icon, intervals, notify, percentage, periodName, price, volume } from './ui.js'
 
@@ -49,9 +51,12 @@ function loadWorkspace() {
   } catch {
     /* Start with the default workspace. */
   }
-  const studies = Array.isArray(value?.studies)
-    ? value.studies.filter(s => validStudy(s) && typeof s.id === 'string')
-    : null
+  const ids = new Set()
+  const studies = Array.isArray(value?.studies) ? value.studies.filter(validStudy).map(study => {
+    if (typeof study.id !== 'string' || !study.id || ids.has(study.id)) study.id = uid()
+    ids.add(study.id)
+    return study
+  }) : null
   const firstExample = exampleById.get('range') || pineExamples[0]
   return {
     symbol: Object.hasOwn(assets, value?.symbol) ? value.symbol : 'BTC',
@@ -65,7 +70,7 @@ function loadWorkspace() {
       : Object.keys(assets),
     studies: studies ?? [
       makeBuiltin('boll'),
-      ...(firstExample ? [{ ...makeExample(firstExample), candleColor: false }] : []),
+      ...(firstExample ? [{ ...makeExample(firstExample), id: 'initial-range', candleColor: false }] : []),
       makeBuiltin('volume'),
       makeBuiltin('rsi'),
     ],
@@ -93,13 +98,45 @@ let marketVersion = 0
 let studyGeneration = 0
 let pollTimer, marketController, dialogs
 let lastChartKey = ''
-let hoverIndex = null
 const results = new Map()
 const errors = new Map()
 const pendingEdits = new WeakMap()
-const inspector = createInspector($('inspector-panel'))
+const inspector = createInspector($('inspector-panel'), bar => {
+  chart.setReadout(bar.time, inspector.pinnedTime === bar.time)
+  showOHLC(bar)
+})
 let drawingState = { canUndo: false, canClear: false }
 let renderedFrame = null
+let pendingFocus = null
+let historyRetry = null
+let historicalInstant = null
+const historyView = createHistoryView(() => market, async focus => {
+  clearRangePreset()
+  pendingFocus = focus
+  candleRevision++
+  if (focus !== null) {
+    inspector.clear()
+  }
+  await redraw()
+}, ({ bars, hasEarlier, busy, error, retryDirection }) => {
+  historyRetry = retryDirection
+  const nav = document.querySelector('.history-nav')
+  for (const button of nav.querySelectorAll('button')) button.disabled = !market
+  nav.querySelector('[data-act="history-older"]').disabled = !market || !!busy || !hasEarlier
+  $('quote-label').hidden = !bars
+  $('history-strip').hidden = !bars && !busy && !error && hasEarlier
+  $('history-retry').hidden = !retryDirection
+  let label = ''
+  if (bars) {
+    const date = time => new Date(time * 1000).toISOString().slice(0, 10)
+    label = '历史浏览 · ' + date(bars[0].time) + ' 至 ' + date(bars.at(-1).time) + ' UTC'
+  }
+  const status = busy ? '正在读取历史 K 线…' : error || (!hasEarlier ? '已到可用历史起点' : '')
+  $('history-state').textContent = status || label
+}, () => builtinHistory(workspace.studies))
+function chartFrame() {
+  return market && historyView.bars ? { ...market, historical: true, candles: historyView.bars } : market
+}
 let exportReady = false
 let exporting = false
 const exportButton = document.querySelector('[data-act="export-chart"]')
@@ -114,12 +151,9 @@ const chart = createTerminalChart($('chart-host'), {
   onSettings: (id) => dialogs.settings(id),
   onToggle: toggle,
   onRemove: remove,
-  onCrosshair: (index) => {
-    hoverIndex = index
-    inspector.setHover(index)
-    showOHLC()
-  },
+  onCrosshair: index => inspector.setHover(index),
   onInspectBar: index => inspector.selectBar(index),
+  onHistoryEdge: direction => historyView.extend(direction),
   onDrawingStorageError: () => notify('画线仅在本页保留，浏览器本地存储不可用或已满'),
   onDrawingState(state) {
     drawingState = state
@@ -163,6 +197,7 @@ function remember(study, revision, output) {
 function forChart(study, output) {
   return {
     ...output,
+    plots: styledPlots(output.plots, study.plotStyles),
     id: study.id,
     visible: study.visible !== false,
     barColors: study.candleColor === false ? undefined : output.barColors,
@@ -176,28 +211,41 @@ function draw(frame, studies) {
     interval: frame.interval,
     exchange: frame.exchange,
     studies,
+    followLatest: !historyView.bars,
   })
   renderedFrame = frame
+  if (pendingFocus === 'latest') {
+    chart.reset()
+    inspector.setHover(null)
+  } else if (pendingFocus !== null && chart.focusTime(pendingFocus)) {
+    inspector.selectBar(frame.candles.findIndex(bar => bar.time === pendingFocus))
+  }
+  pendingFocus = null
+  chart.setReadout(inspector.selectedBar?.time, inspector.pinnedTime === inspector.selectedBar?.time)
   showOHLC()
   updateDrawingButtons()
 }
 async function redraw() {
   if (!market) return
-  const frame = market
+  const frame = chartFrame()
   const revision = candleRevision
   const version = ++paintVersion
   exportReady = false
   updateExportButton()
   const specs = [...workspace.studies]
+  const jobs = specs.map(s => calculate(s, frame, revision))
+  const complete = Promise.allSettled(jobs)
   const chartKey = frame.symbol + ':' + frame.interval
-  if (chartKey !== lastChartKey) {
-    const immediate = specs
-      .filter((s) => s.kind === 'builtin')
-      .map((s) => forChart(s, computeBuiltin(s.builtin, s.params, frame.candles)))
+  if (chartKey !== lastChartKey && specs.some(s => s.kind === 'pine')) {
+    // Draw candles while the workers run. A bad saved study must not block the chart.
+    const initial = await Promise.allSettled(jobs.map((job, i) => specs[i].kind === 'builtin' ? job : null))
+    if (version !== paintVersion || revision !== candleRevision) return
+    const immediate = initial.flatMap((entry, i) =>
+      entry.status === 'fulfilled' && entry.value ? [forChart(specs[i], entry.value)] : [])
     draw(frame, immediate)
     lastChartKey = chartKey
   }
-  const output = await Promise.allSettled(specs.map((s) => calculate(s, frame, revision)))
+  const output = await complete
   if (version !== paintVersion || revision !== candleRevision) return
   const studies = []
   for (const [index, entry] of output.entries()) {
@@ -213,14 +261,19 @@ async function redraw() {
     }
   }
   draw(frame, studies)
-  exportReady = specs.every(s => s.visible === false || !errors.has(s.id))
+  lastChartKey = chartKey
+  const failed = specs.filter(s => s.visible !== false && errors.has(s.id))
+  const warning = $('study-errors')
+  warning.hidden = !failed.length
+  warning.textContent = failed.length + ' 个指标异常 · 查看'
+  exportReady = !failed.length
   exportButton.title = exportReady ? '导出图表 PNG' : '可见指标计算失败，请调整、隐藏或移除后再导出'
   updateExportButton()
   document.body.dataset.ready = 'true'
 }
 function requireMarket() {
   if (!market) throw Error('行情尚在加载，请稍后重试')
-  return market
+  return chartFrame()
 }
 // An edit can outlive its dialog, and a fresh set of candles can arrive while
 // Pine is running. Only commit results for the still-current action and frame.
@@ -263,7 +316,21 @@ async function add(item) {
   await redraw()
   notify('已添加 ' + study.name)
 }
-async function savePine(source, id, exampleId) {
+function compatibleInputs(previous, next, params) {
+  const saved = new Map(previous.map(def => [def.id, def]))
+  const kept = {}
+  for (const def of next) {
+    const old = saved.get(def.id)
+    if (!old || old.type !== def.type || !Object.hasOwn(params, def.id)) continue
+    const value = params[def.id]
+    // Let edited defaults take effect on inputs the user hasn't customized.
+    if (value === old.default || (def.options && !def.options.includes(value))) continue
+    if ((def.min != null && value < def.min) || (def.max != null && value > def.max)) continue
+    kept[def.id] = value
+  }
+  return kept
+}
+async function savePine(source, id, exampleId, isOpen = () => true) {
   if (!source.trim()) throw Error('请先粘贴 Pine Script 源码')
   const old = workspace.studies.find((item) => item.id === id)
   if (id && !old) throw Error('指标已移除，请重新选择')
@@ -276,19 +343,37 @@ async function savePine(source, id, exampleId) {
     exampleId: exampleId || '',
     params: old?.source === source ? old.params : {},
   }
+  const isCurrentEdit = beginEdit(old)
+  const previous = results.get(id)?.output
+  if (old && previous && old.source !== source && !exampleId && Object.keys(old.params ?? {}).length) {
+    // Read the new input declarations in the same bounded worker as the chart.
+    const frame = requireMarket()
+    const next = await runPine(source, frame.candles.slice(0, 1), {}, {
+      symbol: frame.symbol, interval: frame.interval, exchange: frame.exchange,
+    })
+    if (!isOpen() || !isCurrentEdit()) return
+    study.params = compatibleInputs(previous.inputs, next.inputs, old.params)
+  }
   await commitStudies([study], ([result]) => {
     study.name = result.title
-    if (old) Object.assign(old, { name: study.name, source, exampleId: study.exampleId, params: study.params })
-    else workspace.studies.push(study)
-  }, beginEdit(old))
+    if (old) {
+      const samePlots = previous?.plots.length === result.plots.length && previous.plots.every((p, i) =>
+        p.type === result.plots[i].type && p.title === result.plots[i].title)
+      if (!samePlots) delete old.plotStyles
+      Object.assign(old, { name: study.name, source, exampleId: study.exampleId, params: study.params })
+    } else workspace.studies.push(study)
+  }, () => isOpen() && (!old || isCurrentEdit()))
 }
-async function setParams(id, params, style = {}) {
+async function setParams(id, params, style, isOpen) {
   const study = workspace.studies.find((item) => item.id === id)
   if (!study) throw Error('指标已移除，请重新选择')
+  const currentEdit = beginEdit(study)
   await commitStudies([{ ...study, params }], () => {
     study.params = params
     if (typeof style.candleColor === 'boolean') study.candleColor = style.candleColor
-  }, beginEdit(study))
+    if (style.plotStyles) study.plotStyles = style.plotStyles
+    else delete study.plotStyles
+  }, () => isOpen() && currentEdit())
 }
 function toggle(id) {
   const study = workspace.studies.find((item) => item.id === id)
@@ -341,7 +426,15 @@ dialogs = createDialogs({
     return spec?.kind === 'builtin' ? builtins.get(spec.builtin).inputs : results.get(id)?.output.inputs || []
   },
   hasBarColors: (id) => !!results.get(id)?.output.barColors?.length,
+  plots: id => results.get(id)?.output.plots ?? [],
+  studyTitle: id => results.get(id)?.output.title,
   studyError: (id) => errors.get(id),
+  viewTime: () => inspector.selectedBar && new Date(inspector.selectedBar.time * 1000).toISOString(),
+  locate: (time, onLocated) => historyView.locate(time, () => {
+    historicalInstant = time
+    onLocated()
+  }),
+  cancelLocate: historyView.cancelLocate,
   templates,
   applyTemplate: t => applyStudies(t.studies),
   undoTemplate: () => workspace.previousStudies && applyStudies(workspace.previousStudies, true),
@@ -351,9 +444,7 @@ dialogs = createDialogs({
   clearDrawings: () => { chart.clearDrawings(); setTool('crosshair') },
 })
 
-function showOHLC() {
-  const bars = renderedFrame?.candles
-  const bar = bars?.[hoverIndex ?? bars.length - 1]
+function showOHLC(bar = inspector.selectedBar) {
   const root = $('ohlc')
   root.replaceChildren()
   for (const [label, field] of [
@@ -476,32 +567,32 @@ function showDataTime(label, seconds) {
 function markCached() {
   feed('连接中断 · 缓存')
   document.body.dataset.feed = 'snapshot'
-  showDataTime('最近有效行情', market.asOf)
+  showDataTime('最近有效 K 线', market.candlesAsOf ?? market.asOf)
 }
 function acceptFrame(frame) {
   if (frame.symbol !== workspace.symbol || frame.interval !== workspace.interval || !frame.candles?.length)
     return
-  if (market && frame.asOf < market.asOf) {
+  if (market && (frame.candlesAsOf ?? frame.asOf) < (market.candlesAsOf ?? market.asOf)) {
     if (frame.mode === 'snapshot') markCached()
     return
   }
   market = frame
   const next = JSON.stringify(frame.candles)
   const changed = next !== signature
-  if (changed) {
-    signature = next
-    candleRevision++
-  }
+  signature = next
+  const updateChart = historyView.bars ? historyView.refreshClosed() : changed
+  if (updateChart) candleRevision++
+  historyView.updateControls()
   $('chart-message').hidden = true
   $('chart-host').style.visibility = ''
   const live = frame.mode === 'live'
   feed(frame.exchange + (live ? ' 实时' : ' 快照'), live)
-  showDataTime(live ? '行情更新' : '历史快照', frame.asOf)
+  showDataTime(live ? 'K 线更新' : '历史快照', frame.candlesAsOf ?? frame.asOf)
   document.body.dataset.feed = frame.mode
   renderInstrument()
   renderQuotes()
   showOHLC()
-  if (changed)
+  if (updateChart)
     redraw().catch((err) => {
       $('chart-message').textContent = err.message
       $('chart-message').hidden = false
@@ -509,10 +600,10 @@ function acceptFrame(frame) {
   const last = frame.quotes.find((q) => q.symbol === frame.symbol)
   document.title = frame.symbol + ' ' + price(last?.price, frame.symbol) + ' · OpenChart'
 }
-async function fetchFrame(snapshot, version, signal) {
+async function readMarket(interval, snapshot, signal) {
   const qs = new URLSearchParams({
     symbol: workspace.symbol,
-    interval: workspace.interval,
+    interval,
     snapshot: snapshot ? '1' : '0',
   })
   const response = await fetch('/api/market?' + qs, {
@@ -521,12 +612,15 @@ async function fetchFrame(snapshot, version, signal) {
   })
   if (!response.ok) throw Error('行情请求失败，HTTP ' + response.status)
   const frame = await response.json()
-  if (version === marketVersion) acceptFrame(frame)
+  if (frame.symbol !== qs.get('symbol') || frame.interval !== interval || !frame.candles?.length)
+    throw Error('行情数据与所选币对或周期不符')
+  return frame
 }
 async function refresh(version, signal) {
   if (version !== marketVersion || signal.aborted) return
   try {
-    await fetchFrame(false, version, signal)
+    const frame = await readMarket(workspace.interval, false, signal)
+    if (version === marketVersion) acceptFrame(frame)
   } catch {
     if (version === marketVersion && !signal.aborted) {
       if (market) markCached()
@@ -541,7 +635,7 @@ async function refresh(version, signal) {
       pollTimer = setTimeout(() => refresh(version, signal), document.hidden ? 30000 : 8000)
   }
 }
-async function loadMarket() {
+function startMarketChange() {
   const version = ++marketVersion
   marketController?.abort()
   marketController = new AbortController()
@@ -551,13 +645,21 @@ async function loadMarket() {
   candleRevision++
   market = null
   renderedFrame = null
+  pendingFocus = null
+  clearRangePreset()
+  $('study-errors').hidden = true
   updateDrawingButtons()
   inspector.setData(null, [])
   exportReady = false
   updateExportButton()
   signature = ''
-  hoverIndex = null
   document.body.dataset.ready = 'false'
+  return { version, signal }
+}
+async function loadMarket() {
+  const { version, signal } = startMarketChange()
+  historicalInstant = null
+  historyView.reset()
   $('chart-message').textContent = '正在载入 ' + workspace.symbol + ' K 线…'
   $('chart-message').hidden = false
   $('chart-host').style.visibility = 'hidden'
@@ -567,11 +669,43 @@ async function loadMarket() {
   renderQuotes()
   showOHLC()
   try {
-    await fetchFrame(true, version, signal)
+    const frame = await readMarket(workspace.interval, true, signal)
+    if (version === marketVersion) acceptFrame(frame)
   } catch {
     /* The current feed is also available without a snapshot. */
   }
   if (version === marketVersion) refresh(version, signal)
+}
+async function selectInterval(interval) {
+  if (interval === workspace.interval) {
+    historyView.cancelLocate()
+    return
+  }
+  if (!historyView.bars) {
+    workspace.interval = interval
+    persist()
+    loadMarket()
+    return
+  }
+
+  // Preserve the exact instant on a 5m → 1h → 5m round trip.
+  const visible = pendingFocus ?? chart.getViewTime(inspector.pinnedTime)
+  const time = historicalInstant != null && barTime(historicalInstant, workspace.interval) === visible
+    ? historicalInstant : visible
+  try {
+    await historyView.locate(time, frame => {
+      // Commit the new feed only after its history is available. Until then
+      // the original chart, selection and live polling remain usable.
+      const { version, signal } = startMarketChange()
+      historicalInstant = time
+      workspace.interval = interval
+      persist()
+      acceptFrame(frame)
+      pollTimer = setTimeout(() => refresh(version, signal), 8000)
+    }, signal => readMarket(interval, false, signal))
+  } catch (err) {
+    notify('未能切换到' + periodName[interval] + ' · ' + err.message)
+  }
 }
 function selectSymbol(symbol) {
   if (!Object.hasOwn(assets, symbol)) return
@@ -586,12 +720,7 @@ for (const [id, label] of Object.entries(intervals)) {
   const btn = el('button', '', label)
   btn.dataset.interval = id
   btn.setAttribute('aria-label', periodName[id])
-  btn.addEventListener('click', () => {
-    if (workspace.interval === id) return
-    workspace.interval = id
-    persist()
-    loadMarket()
-  })
+  btn.addEventListener('click', () => selectInterval(id))
   $('intervals').append(btn)
 }
 const mobileWatch = window.matchMedia('(max-width:950px)')
@@ -629,9 +758,12 @@ mobileWatch.addEventListener('change', () => {
   document.body.classList.remove('watch-open', 'watch-closed')
   $('drawer-scrim').hidden = true
 })
+function clearRangePreset() {
+  document.querySelectorAll('[data-bars]').forEach((b) => b.classList.remove('active'))
+}
 function resetView() {
   chart.reset()
-  document.querySelectorAll('[data-bars]').forEach((b) => b.classList.remove('active'))
+  clearRangePreset()
 }
 function setTool(tool) {
   chart.setTool(tool === 'crosshair' ? 'cursor' : tool)
@@ -698,6 +830,24 @@ document.addEventListener('click', async (event) => {
       break
     case 'fit':
       chart.fit()
+      break
+    case 'zoom-in':
+    case 'zoom-out':
+      chart.zoom(button.dataset.act === 'zoom-in' ? 1.4 : 1 / 1.4)
+      clearRangePreset()
+      break
+    case 'history-older':
+      await historyView.extend('older', true)
+      break
+    case 'history-retry':
+      if (historyRetry) await historyView.extend(historyRetry, true)
+      break
+    case 'history-date':
+      dialogs.historyDate()
+      break
+    case 'history-live':
+      historicalInstant = null
+      await historyView.goLive()
       break
     case 'reset':
       resetView()
@@ -776,6 +926,7 @@ document.addEventListener('keydown', (event) => {
     '/': dialogs.symbols,
     i: () => dialogs.library(),
     t: () => dialogs.templates(),
+    g: () => { if (market) dialogs.historyDate() },
     p: () => dialogs.pine(),
     '?': dialogs.help,
     Escape: () => {

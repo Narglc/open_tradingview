@@ -425,10 +425,14 @@ dd {
   font: 600 22px/1.12 'IBM Plex Mono', ui-monospace, monospace;
   letter-spacing: -.04em;
 }
+.heading-quote { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; }
+.heading-quote small { font-size: 10px; color: var(--muted); }
 .heading-market span { font-size: 10px; }
 .chart-fit {
   margin-left: 4px;
 }
+.ohlc-row { display: flex; align-items: baseline; flex-wrap: wrap; }
+#study-errors { color: #ffb780; padding: 0 10px 6px; font-size: 11px; }
 .ohlc {
   display: flex;
   align-items: center;
@@ -519,6 +523,40 @@ dd {
 .bottom-editor:hover {
   color: var(--mint);
 }
+.history-nav, .history-nav button, .history-strip, .history-strip button {
+  display: flex;
+  align-items: center;
+}
+.history-nav {
+  gap: 2px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line);
+}
+.history-nav button, .history-strip button {
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--soft);
+  font-size: 11px;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+.history-nav button:hover, .history-strip button:hover {
+  background: var(--raised);
+  color: var(--mint);
+}
+.history-nav svg, .history-strip svg { width: 14px; height: 14px; display: block; }
+.history-strip {
+  flex: none;
+  gap: 6px;
+  min-height: 27px;
+  padding: 0 12px;
+  border-block: 1px solid var(--hair);
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--soft);
+}
+#history-state { flex: 1; }
+.history-strip button { color: var(--mint); }
 .watch-panel {
   overflow: auto;
   min-height: 0;
@@ -1013,9 +1051,18 @@ body.watch-closed .watch-panel {
     gap: 3px;
   }
   .chart-bottom {
-    height: 30px;
-    padding: 0 7px;
+    min-height: 32px;
+    height: auto;
+    gap: 3px;
+    padding: 0 5px;
+    flex-wrap: wrap;
   }
+  .chart-bottom .range-presets { gap: 0; }
+  .chart-bottom .range-presets > span, .bottom-editor, .history-nav button span { display: none; }
+  .chart-bottom .range-presets button { padding-inline: 3px; }
+  .history-nav { padding-left: 3px; gap: 0; }
+  .history-nav button { min-width: 24px; min-height: 28px; justify-content: center; padding: 3px; }
+  .history-strip { padding-inline: 6px; }
   .statusbar {
     padding: 0 7px;
     font-size: 9px;

@@ -47,10 +47,13 @@ test('every offline selection returns 900 contiguous candles and six matching sp
       }
       const times = tickers.data.map(row => Math.floor(Number(row.ts) / 1000));
       assert.equal(result.asOf, Math.min(record.fetchedAt, tickers.fetchedAt, ...times));
+      assert.equal(result.candlesAsOf, record.fetchedAt);
       assert.equal(result.candles.length, 900);
       for (const [i, candle] of result.candles.entries()) {
         const [ms, open, high, low, close, volume] = record.data.at(-1 - i).map(Number);
-        assert.deepEqual(candle, { time: ms / 1000, open, high, low, close, volume });
+        const { confirm, ...ohlcv } = candle;
+        assert.deepEqual(ohlcv, { time: ms / 1000, open, high, low, close, volume });
+        if (i === 899) assert.equal(confirm, '0');
         if (i) assert.equal(candle.time - result.candles[i - 1].time, seconds);
       }
       assert.deepEqual(result.quotes.map(q => q.symbol), symbols);
@@ -113,24 +116,62 @@ const badCandles = {
   'stale series': rows => rows.splice(0, 3),
 };
 const badTickers = {
-  'missing market': rows => rows.pop(),
-  'wrong product': rows => { rows[0].instType = 'SWAP'; },
-  'stale ticker': rows => { rows[0].ts = String(Number(rows[0].ts) - 180000); },
-  'future ticker': rows => { rows[0].ts = String(Number(rows[0].ts) + 180000); },
-  'missing 24h open': rows => { rows[0].open24h = ''; },
+  'missing market': row => { row.instId = 'OTHER-USDT'; },
+  'wrong product': row => { row.instType = 'SWAP'; },
+  'stale ticker': row => { row.ts = String(Number(row.ts) - 180000); },
+  'future ticker': row => { row.ts = String(Number(row.ts) + 180000); },
+  'missing 24h open': row => { row.open24h = ''; },
 };
 
 for (const [group, cases] of Object.entries({ candles: badCandles, tickers: badTickers })) {
   for (const [label, mutate] of Object.entries(cases)) {
     test(group + ' with ' + label + ' falls back to the dated startup snapshot', async t => {
       const { getMarket } = await replay(t, (rows, isTicker) => {
-        if (isTicker === (group === 'tickers')) mutate(rows);
+        if (isTicker === (group === 'tickers')) mutate(isTicker ? rows.find(r => r.instId === 'BTC-USDT') : rows);
       });
       const offline = await getMarket('BTC', '5m', { snapshotOnly: true });
       assert.deepEqual(await getMarket('BTC', '5m'), offline);
     });
   }
 }
+
+test('invalid watchlist rows are isolated even when the affected market shares the ticker request', async t => {
+  const { getMarket, fetch } = await replay(t, (rows, isTicker) => {
+    if (!isTicker) return;
+    Object.values(badTickers).forEach((mutate, i) => mutate(rows.find(r => r.instId === symbols[i + 1] + '-USDT')));
+  });
+  const [eth, live] = await Promise.all([getMarket('ETH', '5m'), getMarket('BTC', '5m')]);
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(eth.mode, 'snapshot');
+  assert.equal(live.mode, 'live');
+  assert.deepEqual(live.quotes.map(q => q.symbol), ['BTC']);
+});
+
+test('candle observation time advances independently of LINK and survives BTC fallback', async t => {
+  let lag = 0;
+  let staleBTC = false;
+  const { getMarket } = await replay(t, (rows, isTicker) => {
+    if (isTicker) for (const row of rows) row.ts = String(Date.now() - (row.instId === 'LINK-USDT' ? lag : 0));
+    if (isTicker && staleBTC) badTickers['stale ticker'](rows.find(r => r.instId === 'BTC-USDT'));
+  });
+  const first = await getMarket('BTC', '5m');
+  t.mock.timers.tick(8000);
+  lag = 30000;
+  const second = await getMarket('BTC', '5m');
+  assert.ok(second.asOf < first.asOf);
+  assert.equal(second.candlesAsOf, first.candlesAsOf + 8);
+  t.mock.timers.tick(8000);
+  lag = 91000;
+  const third = await getMarket('BTC', '5m');
+  assert.equal(third.mode, 'live');
+  assert.equal(third.candlesAsOf, second.candlesAsOf + 8);
+  assert.equal(third.quotes.length, 5);
+  assert.ok(!third.quotes.some(q => q.symbol === 'LINK'));
+  assert.deepEqual(await getMarket('BTC', '5m', { snapshotOnly: true }), { ...third, mode: 'snapshot' });
+  staleBTC = true;
+  t.mock.timers.tick(8000);
+  assert.deepEqual(await getMarket('BTC', '5m'), { ...third, mode: 'snapshot' });
+});
 
 test('a stalled cold-start request times out and returns the offline capture', async t => {
   const getMarket = await freshMarket();

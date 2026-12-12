@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { builtinCatalog, computeBuiltin, DOWN, UP } from '../src/chart/builtins.js'
+import { builtinCatalog, builtinHistory, computeBuiltin, DOWN, UP } from '../src/chart/builtins.js'
 import { restoreRange } from '../src/chart/viewport.js'
 
 const bars = values => values.map((close, i) => ({
@@ -14,6 +14,49 @@ test('catalog defaults produce aligned data, including empty input and warm-up',
       const study = computeBuiltin(id, params, data)
       for (const plot of study.plots) assert.equal(plot.values.length, data.length)
       assert.deepEqual(study, computeBuiltin(id, {}, data))
+    }
+  }
+})
+
+test('history covers the longest visible study, including smoothing and positive plot offsets', () => {
+  const study = (builtin, params) => ({ kind: 'builtin', builtin, params })
+  const studies = [
+    study('boll', { length: 300, offset: 50 }), study('ema', { length: 301, offset: -100 }),
+    { ...study('ma', { length: 400 }), visible: false }, { kind: 'pine' },
+    study('volume', { showMA: false, maLength: 500 }),
+  ]
+  assert.equal(builtinHistory(studies), 350)
+  assert.equal(builtinHistory([study('rsi', { length: 300 })]), 314)
+  assert.equal(builtinHistory([study('macd', { slowLength: 300 })]), 308)
+  assert.equal(builtinHistory([study('kdj', {}), study('volume', {})]), 20)
+})
+
+test('the MA and EMA overlays reuse the respective BOLL baselines with an independent shift', () => {
+  const data = bars([5, 6, 1, 8, 14, 12])
+  for (const [id, basisType] of [['ma', 'SMA'], ['ema', 'EMA']]) {
+    const params = { length: 3, source: 'hl2', offset: -2 }
+    const curve = computeBuiltin(id, params, data)
+    assert.equal(curve.overlay, true)
+    assert.equal(curve.offset, -2)
+    assert.equal(curve.plots.length, 1)
+    const boll = computeBuiltin('boll', { ...params, basisType }, data)
+    assert.deepEqual(curve.plots[0].values, boll.plots[0].values)
+  }
+})
+
+test('KDJ rolling extremes include equal highs and lows until their last occurrence expires', () => {
+  const data = bars([4, 9, 9, 1, 1, 6, 4, 3, 8, 6])
+  for (const length of [1, 2, 4, 10, 11]) {
+    const k = computeBuiltin('kdj', { length, kLength: 1 }, data).plots[0].values
+    for (const [i, bar] of data.entries()) {
+      if (i < length - 1) {
+        assert.equal(k[i], null)
+        continue
+      }
+      const points = data.slice(i - length + 1, i + 1)
+      const high = Math.max(...points.map(p => p.high))
+      const low = Math.min(...points.map(p => p.low))
+      assert.ok(Math.abs(k[i] - 100 * (bar.close - low) / (high - low)) < 1e-10)
     }
   }
 })

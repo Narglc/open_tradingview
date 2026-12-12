@@ -113,7 +113,7 @@
                 <p id="instrument-meta">BTC / USDT</p>
               </div>
               <div class="heading-market" aria-label="当前交易对行情">
-                <strong id="heading-price">—</strong>
+                <div class="heading-quote"><small id="quote-label" hidden>最新报价</small><strong id="heading-price">—</strong></div>
                 <span id="heading-change"></span>
               </div>
               <button
@@ -125,7 +125,15 @@
                 <i data-icon="fit"></i>
               </button>
             </div>
-            <div class="ohlc" id="ohlc" aria-label="K 线开高低收"></div>
+            <div class="ohlc-row">
+              <div class="ohlc" id="ohlc" aria-label="K 线开高低收"></div>
+              <button id="study-errors" data-act="applied" hidden></button>
+            </div>
+            <div class="history-strip" id="history-strip" hidden>
+              <span id="history-state" role="status"></span>
+              <button id="history-retry" data-act="history-retry" hidden>重试</button>
+              <button data-act="history-live" aria-label="回到实时行情">回到最新 <i data-icon="toEnd"></i></button>
+            </div>
             <div class="chart-canvas-wrap">
               <div id="chart-host"></div>
               <div id="chart-message" class="chart-message">正在载入 K 线…</div>
@@ -134,6 +142,12 @@
               <div class="range-presets" aria-label="显示根数">
                 <span>显示</span><button data-bars="50">50 根</button><button data-bars="100">100 根</button
                 ><button data-bars="all">全部</button>
+              </div>
+              <div class="history-nav" aria-label="时间轴与历史 K 线" role="group">
+                <button data-act="zoom-out" aria-label="缩小时间轴" title="缩小时间轴"><i data-icon="minus"></i></button>
+                <button data-act="zoom-in" aria-label="放大时间轴" title="放大时间轴"><i data-icon="plus"></i></button>
+                <button data-act="history-older" aria-label="加载更早的 K 线" title="加载更早的 K 线"><i data-icon="older"></i><span>更早</span></button>
+                <button data-act="history-date" aria-label="定位到日期" title="定位到日期（G）"><i data-icon="calendar"></i><span>定位日期</span></button>
               </div>
               <button class="mobile-tools" data-act="drawing-tools" aria-label="画线工具"><i data-icon="ruler"></i>画线</button>
               <button class="mobile-tools" data-act="inspect" aria-label="查看数据窗口"><i data-icon="readings"></i>数据</button>

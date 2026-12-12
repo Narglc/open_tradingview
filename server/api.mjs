@@ -1,4 +1,4 @@
-import { getMarket } from './market.mjs'
+import { getHistory, getMarket, MarketParameterError } from './market.mjs'
 
 export function marketMiddleware(req, res, next) {
   let url
@@ -9,20 +9,28 @@ export function marketMiddleware(req, res, next) {
     res.end()
     return
   }
-  if (url.pathname !== '/api/market') return next()
+  const history = url.pathname === '/api/history'
+  if (!history && url.pathname !== '/api/market') return next()
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
   res.setHeader('Cache-Control', 'no-store')
   const send = (status, body) => {
     res.writeHead(status)
     res.end(JSON.stringify(body))
   }
-  if (req.method !== 'GET') return send(405, { error: '请使用 GET 请求' })
-  const symbol = url.searchParams.get('symbol') || 'BTC'
-  const interval = url.searchParams.get('interval') || '5m'
-  getMarket(symbol, interval, { snapshotOnly: url.searchParams.get('snapshot') === '1' })
-    .then((data) => send(200, data))
-    .catch((error) => {
-      if (error instanceof RangeError) send(400, { error: '交易对或周期暂未接入' })
-      else send(503, { error: '暂时无法取得这个交易对的行情' })
-    })
+  if (req.method !== 'GET') {
+    if (history) res.setHeader('Allow', 'GET')
+    return send(405, { error: '请使用 GET 请求' })
+  }
+  const symbol = url.searchParams.get('symbol')
+  const interval = url.searchParams.get('interval')
+  const request = history
+    ? getHistory(symbol, interval, url.searchParams.get('before'))
+    : getMarket(symbol || 'BTC', interval || '5m', { snapshotOnly: url.searchParams.get('snapshot') === '1' })
+  return request.then((data) => send(200, data)).catch((error) => {
+    if (error instanceof MarketParameterError) {
+      return send(400, { error: history ? '请检查交易对、周期和 before（正整数 Unix 秒）' : '交易对或周期暂未接入' })
+    }
+    if (history) res.setHeader('Retry-After', String(error.retryAfter ?? 2))
+    send(503, { error: history ? '暂时无法取得这个交易对的历史 K 线' : '暂时无法取得这个交易对的行情' })
+  })
 }

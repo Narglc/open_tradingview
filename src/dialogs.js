@@ -1,11 +1,20 @@
 import { $, assets, button, coin, el, icon, notify } from './ui.js'
 import { snapshotStudies } from './templates.js'
+import { styleControls } from './study-style.js'
+import { createSourceEditor } from './pine-editor.js'
 
 export function createDialogs(api) {
   const dialog = $('modal')
   const content = $('dialog-content')
   const ws = api.workspace
-  const close = () => dialog.close()
+  function cancelDateRequest() {
+    if (dialog.classList.contains('history-date')) api.cancelLocate()
+  }
+  function close() {
+    cancelDateRequest()
+    dialog.close()
+  }
+  dialog.addEventListener('cancel', cancelDateRequest)
   function open(title, mode = '') {
     dialog.className = mode
     content.replaceChildren()
@@ -152,18 +161,19 @@ export function createDialogs(api) {
         ws.studies.forEach((study) => {
           const row = el('div', 'catalog-row applied-row')
           const label = el('div', 'catalog-name')
+          const fault = api.studyError(study.id)
           label.append(
-            el('strong', '', study.name),
-            el('small', '', api.studyError(study.id) || (study.kind === 'pine' ? 'Pine Script' : '内置指标')),
+            el('strong', '', (!fault && api.studyTitle(study.id)) || study.name),
+            el('small', fault ? 'study-fault' : '', fault || (study.kind === 'pine' ? 'Pine Script' : '内置指标')),
           )
           const visibility = button(
-            (study.visible ? '隐藏 ' : '显示 ') + study.name,
+            (study.visible === false ? '显示 ' : '隐藏 ') + study.name,
             () => {
               api.toggle(study.id)
               draw()
             },
             'icon-button',
-            study.visible ? 'eye' : 'eyeoff',
+            study.visible === false ? 'eyeoff' : 'eye',
           )
           const edit = button('设置 ' + study.name, () => settings(study.id), 'icon-button', 'sliders')
           const remove = button(
@@ -196,6 +206,14 @@ export function createDialogs(api) {
     const inputs = api.inputs(id)
     const fields = []
     const error = errorLine()
+    function writeField(def, field, value) {
+      if (field.type === 'checkbox') field.checked = value === true
+      else if (field.type === 'color') {
+        if (!/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) value = def.default
+        field.value = value.slice(0, 7)
+        field.dataset.alpha = value.slice(7)
+      } else field.value = String(value ?? '')
+    }
     for (const def of inputs) {
       const label = el('label', 'setting-row')
       label.append(el('span', '', def.title || def.id))
@@ -211,24 +229,21 @@ export function createDialogs(api) {
           opt.value = String(option)
           field.append(opt)
         }
-        field.value = String(value)
       } else {
         field = el('input')
         if (def.type === 'bool') {
           field.type = 'checkbox'
-          field.checked = value === true
         } else if (['float', 'int'].includes(def.type)) {
           field.type = 'number'
           field.required = true
           field.step = String(def.step ?? (def.type === 'int' ? 1 : 'any'))
           if (def.min != null) field.min = String(def.min)
           if (def.max != null) field.max = String(def.max)
-          field.value = String(value)
         } else {
           field.type = def.type === 'color' ? 'color' : 'text'
-          field.value = String(value ?? '')
         }
       }
+      writeField(def, field, value)
       field.name = def.id
       field.setAttribute('aria-label', def.title || def.id)
       label.append(field)
@@ -244,16 +259,25 @@ export function createDialogs(api) {
       label.append(el('span', '', '使用脚本的 K 线配色'), candleColor)
       form.append(label)
     }
-    if (!fields.length && !candleColor) form.append(el('p', 'empty-list', '此指标未声明可调参数'))
+    const plots = api.plots(id)
+    const styles = styleControls(form, plots, study.plotStyles)
+    if (!fields.length && !candleColor && !plots.length) form.append(el('p', 'empty-list', '此指标未声明可调参数'))
     const save = el('button', 'primary-action', '应用参数')
     save.type = 'submit'
     const back = button('管理指标', () => library('active'), 'secondary-action')
-    const actions = [back]
+    const reset = button('恢复默认', () => {
+      for (const [def, field] of fields) writeField(def, field, def.default)
+      if (candleColor) candleColor.checked = true
+      styles.reset()
+      error.hidden = true
+    }, 'reset-settings')
+    const actions = [reset, back]
     if (study.kind === 'pine') actions.push(button('编辑源码', () => pine(id), 'secondary-action'))
     actions.push(save)
     form.append(error, actionBar(...actions))
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
+      if (save.disabled) return
       const params = {}
       for (const [def, field] of fields) {
         if (form.noValidate && field.type === 'number') {
@@ -265,92 +289,58 @@ export function createDialogs(api) {
           field.step = spinnerStep
           if (!valid) return
         }
-        params[def.id] =
-          def.type === 'bool'
-            ? field.checked
-            : ['float', 'int'].includes(def.type)
-              ? Number(field.value)
-              : field.value
+        if (def.type === 'bool') params[def.id] = field.checked
+        else if (['float', 'int'].includes(def.type)) params[def.id] = Number(field.value)
+        else if (field.type === 'color') params[def.id] = field.value + field.dataset.alpha
+        else params[def.id] = field.value
       }
       save.disabled = true
+      form.inert = true
       error.hidden = true
+      const current = () => dialog.open && content.contains(form)
       try {
-        await api.setParams(id, params, { candleColor: candleColor?.checked })
-        if (content.contains(form)) close()
+        await api.setParams(id, params, { candleColor: candleColor?.checked, plotStyles: styles.read() }, current)
+        if (!current()) return
+        close()
         notify('已应用指标参数')
       } catch (err) {
         showError(error, err)
       } finally {
+        form.inert = false
         save.disabled = false
       }
     })
     content.append(form)
   }
-  let draft = ''
-  let draftExample = ''
   function pine(id) {
     const study = ws.studies.find((item) => item.id === id)
     open('Pine 编辑器', 'pine-dialog')
-    const toolbar = el('div', 'editor-toolbar')
-    const chooser = el('select')
-    chooser.setAttribute('aria-label', '选择示例源码')
-    const placeholder = el('option', '', '选择示例源码')
-    placeholder.value = ''
-    chooser.append(placeholder)
-    for (const example of api.examples) {
-      const option = el('option', '', example.name)
-      option.value = example.id
-      chooser.append(option)
-    }
-    const sourceLink = el('a', 'editor-source-link', '指标出处 ↗')
-    sourceLink.target = '_blank'
-    sourceLink.rel = 'noopener noreferrer'
-    toolbar.append(chooser, sourceLink)
-    const code = el('textarea', 'pine-source')
-    code.spellcheck = false
-    code.setAttribute('aria-label', 'Pine Script 源码')
-    code.placeholder = '在这里粘贴 Pine Script 指标源码'
-    const initialId = study ? study.exampleId : draft ? draftExample : api.examples[0]?.id
-    const initial = api.examples.find((item) => item.id === initialId)
-    code.value = study?.source ?? (draft || initial?.source || '')
-    chooser.value = initial?.id || ''
-    const pointTo = (example) => {
-      sourceLink.hidden = !example?.url
-      if (example?.url) sourceLink.href = example.url
-    }
-    pointTo(initial)
-    chooser.addEventListener('change', () => {
-      const example = api.examples.find((item) => item.id === chooser.value)
-      if (example) code.value = example.source
-      pointTo(example)
-      if (!study) {
-        draft = code.value
-        draftExample = chooser.value
-      }
-    })
-    code.addEventListener('input', () => {
-      chooser.value = ''
-      pointTo(null)
-      if (!study) {
-        draft = code.value
-        draftExample = ''
-      }
-    })
     const error = errorLine()
+    const source = createSourceEditor(study, api.examples, error)
+    const { code, chooser } = source
     const run = button(study ? '应用到图表' : '添加到图表', submit, 'primary-action')
     const hint = el('span', 'keyboard-hint', 'Pine 指标语法子集 · Ctrl / ⌘ + Enter')
     async function submit() {
       if (run.disabled) return
+      const current = () => dialog.open && content.contains(code)
       run.disabled = true
+      code.readOnly = chooser.disabled = true
+      source.info.inert = true
       error.hidden = true
       run.textContent = '计算中…'
       try {
-        await api.savePine(code.value, id, chooser.value)
-        if (content.contains(code)) close()
+        await api.savePine(code.value, id, chooser.value, current)
+        if (!current()) return
+        source.applied()
+        close()
         notify(study ? '已更新 Pine 指标' : '已将 Pine 指标添加到图表')
       } catch (err) {
+        if (!current()) return
         showError(error, err)
+        source.selectError(err.message)
       } finally {
+        code.readOnly = chooser.disabled = false
+        source.info.inert = false
         run.disabled = false
         run.textContent = study ? '应用到图表' : '添加到图表'
       }
@@ -361,7 +351,7 @@ export function createDialogs(api) {
         submit()
       }
       if (
-        event.key === 'Tab' &&
+        !code.readOnly && event.key === 'Tab' &&
         !event.shiftKey &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -377,7 +367,7 @@ export function createDialogs(api) {
         code.dispatchEvent(new Event('input'))
       }
     })
-    content.append(toolbar, code, error, actionBar(hint, run))
+    content.append(source.toolbar, source.editor, source.info, error, actionBar(hint, run))
   }
   function templates() {
     open('指标模板', 'templates-dialog')
@@ -498,6 +488,42 @@ export function createDialogs(api) {
     clear.disabled = !state.canClear
     content.append(tools, actionBar(undo, clear))
   }
+  function historyDate() {
+    open('定位到日期', 'history-date')
+    const form = el('form', 'history-date-form')
+    const label = el('label')
+    label.append(el('span', '', '日期和时间（UTC）'))
+    const field = el('input')
+    field.type = 'datetime-local'
+    field.required = true
+    field.max = new Date().toISOString().slice(0, 16)
+    field.value = (api.viewTime() || new Date().toISOString()).slice(0, 16)
+    label.append(field)
+    const error = errorLine()
+    const save = el('button', 'primary-action', '定位')
+    save.type = 'submit'
+    form.append(label, error, actionBar(save))
+    content.append(form)
+    form.addEventListener('submit', async event => {
+      event.preventDefault()
+      if (save.disabled || !form.reportValidity()) return
+      save.disabled = true
+      save.textContent = '正在定位…'
+      error.hidden = true
+      try {
+        await api.locate(Math.floor(Date.parse(field.value + 'Z') / 1000), () => {
+          // The candles are available. Indicator rendering continues on the chart.
+          if (dialog.open && content.contains(form)) dialog.close()
+        })
+      } catch (err) {
+        showError(error, err)
+      } finally {
+        save.disabled = false
+        save.textContent = '定位'
+      }
+    })
+    field.focus()
+  }
   function help() {
     open('图表操作与快捷键')
     const items = el('dl', 'shortcut-list')
@@ -508,9 +534,13 @@ export function createDialogs(api) {
       ['打开 Pine 编辑器', 'P'],
       ['关闭窗口', 'Esc'],
       ['固定这根 K 线的读数', '单击主图'],
-      ['水平缩放', '滚轮 / 双指'],
+      ['定位到历史日期（UTC）', 'G'],
+      ['水平缩放', '滚轮 / 双指 / 底部 − ＋'],
+      ['拉伸时间轴', '左右拖动底部刻度'],
       ['平移', '拖动图表'],
-      ['调整价格轴', '拖动右侧刻度'],
+      ['查看更早的 K 线', '向右拖动至历史起点'],
+      ['拉伸价格轴', '上下拖动右侧价格刻度'],
+      ['调整主图高度', '上下拖动副图分隔线'],
     ]) {
       const row = el('div')
       row.append(el('dt', '', command), el('dd', '', key))
@@ -529,5 +559,5 @@ export function createDialogs(api) {
     attribution.append(link, ' · ', notice)
     content.append(items, attribution)
   }
-  return { symbols, library, settings, pine, templates, drawingTools, help, close }
+  return { symbols, library, settings, pine, templates, drawingTools, historyDate, help, close }
 }

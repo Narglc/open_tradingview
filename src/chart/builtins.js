@@ -12,6 +12,7 @@ const sources = {
 }
 const lengthInput = (id, title, value) => ({ id, title, type: 'int', default: value, min: 1, max: 10000, step: 1 })
 const sourceInput = () => ({ id: 'source', title: '数据源', type: 'source', default: 'close', options: Object.keys(sources) })
+const offsetInput = () => ({ id: 'offset', title: '绘图偏移（根，正数右移）', type: 'int', default: 0, min: -500, max: 500, step: 1 })
 const maTypes = ['SMA', 'EMA', 'WMA', 'RMA', 'VWMA']
 
 export const builtinCatalog = [
@@ -25,7 +26,7 @@ export const builtinCatalog = [
   { id: 'boll', name: 'BOLL', description: '布林带 · 可选基线与总体标准差', inputs: [
     lengthInput('length', '周期', 20), sourceInput(), { id: 'mult', title: '标准差倍数', type: 'float', default: 2, min: 0, max: 100, step: 0.1 },
     { id: 'basisType', title: '基线类型', type: 'string', default: 'SMA', options: maTypes },
-    { id: 'offset', title: '绘图偏移（根，正数右移）', type: 'int', default: 0, min: -500, max: 500, step: 1 },
+    offsetInput(),
   ] },
   { id: 'volume', name: 'VOLUME', description: '基础币成交量与均量线', inputs: [
     { id: 'showMA', title: '显示均量线', type: 'bool', default: true }, lengthInput('maLength', '均量周期', 20),
@@ -40,6 +41,12 @@ export const builtinCatalog = [
     lengthInput('signalLength', '信号周期', 9), sourceInput(),
     { id: 'maType', title: '快慢线均线类型', type: 'string', default: 'EMA', options: ['EMA', 'SMA'] },
     { id: 'signalType', title: '信号线均线类型', type: 'string', default: 'EMA', options: ['EMA', 'SMA'] },
+  ] },
+  { id: 'ma', name: 'MA', description: '简单移动平均线 · SMA', inputs: [
+    lengthInput('length', '周期', 20), sourceInput(), offsetInput(),
+  ] },
+  { id: 'ema', name: 'EMA', description: '指数移动平均线 · EMA', inputs: [
+    lengthInput('length', '周期', 9), sourceInput(), offsetInput(),
   ] },
 ]
 
@@ -176,12 +183,22 @@ function kdjPlots(candles, { length, kLength, dLength }) {
   let rsv = 50
   let k = 50
   let d = 50
-  for (let i = length - 1; i < candles.length; i++) {
-    let { high, low, close } = candles[i]
-    for (let j = i - length + 1; j < i; j++) {
-      high = Math.max(high, candles[j].high)
-      low = Math.min(low, candles[j].low)
-    }
+  // Keep only candidates for the rolling high and low. Each index enters
+  // and leaves each queue at most once, including on very long lookbacks.
+  const highs = new Int32Array(candles.length)
+  const lows = new Int32Array(candles.length)
+  let highStart = 0, highEnd = 0, lowStart = 0, lowEnd = 0
+  for (const [i, bar] of candles.entries()) {
+    if (highStart < highEnd && highs[highStart] <= i - length) highStart++
+    if (lowStart < lowEnd && lows[lowStart] <= i - length) lowStart++
+    while (highEnd > highStart && candles[highs[highEnd - 1]].high <= bar.high) highEnd--
+    while (lowEnd > lowStart && candles[lows[lowEnd - 1]].low >= bar.low) lowEnd--
+    highs[highEnd++] = i
+    lows[lowEnd++] = i
+    if (i < length - 1) continue
+    const high = candles[highs[highStart]].high
+    const low = candles[lows[lowStart]].low
+    const close = bar.close
     if (high > low) rsv = 100 * ((close - low) / (high - low))
     k += (rsv - k) / kLength
     d += (k - d) / dLength
@@ -211,7 +228,7 @@ function macdPlots(values, { fastLength, slowLength, signalLength, maType, signa
   ]
 }
 
-export function computeBuiltin(kind, params = {}, candles = []) {
+function settings(kind, params) {
   const definition = builtinCatalog.find(item => item.id === kind)
   if (!definition) throw new RangeError(`未知内置指标 ${kind}`)
   const p = {}
@@ -221,6 +238,28 @@ export function computeBuiltin(kind, params = {}, candles = []) {
     else if (input.type === 'bool') p[input.id] = value === true || value === 'true' || value === 1
     else p[input.id] = numeric(value, input)
   }
+  return { definition, p }
+}
+
+// Number of candles through the selected bar. For recursive averages this is
+// a warm-up target, not a guarantee of convergence to the full-history value.
+export function builtinHistory(studies) {
+  let required = 1
+  for (const { kind, visible, builtin, params } of studies) {
+    if (kind !== 'builtin' || visible === false) continue
+    const { p } = settings(builtin, params)
+    let count
+    if (builtin === 'volume') count = p.showMA ? p.maLength : 1
+    else if (builtin === 'macd') count = Math.max(p.fastLength, p.slowLength) + p.signalLength - 1
+    else if (builtin === 'rsi') count = p.length + (p.smoothingType === 'None' ? 1 : p.smoothingLength)
+    else count = p.length + Math.max(0, p.offset ?? 0)
+    required = Math.max(required, count)
+  }
+  return required
+}
+
+export function computeBuiltin(kind, params = {}, candles = []) {
+  const { definition, p } = settings(kind, params)
   const study = { title: definition.name, overlay: kind === 'boll', plots: [], fills: [], markers: [] }
   if (kind === 'volume') {
     const values = candles.map(c => c.volume)
@@ -243,6 +282,14 @@ export function computeBuiltin(kind, params = {}, candles = []) {
     return study
   }
   const values = candles.map(sources[p.source])
+  if (kind === 'ma' || kind === 'ema') {
+    const type = kind === 'ma' ? 'SMA' : 'EMA'
+    study.title = `${definition.name} (${p.length}, ${p.source}${p.offset ? ', ' + p.offset : ''})`
+    study.overlay = true
+    study.offset = p.offset
+    study.plots = [line(type, movingAverage(type, values, p.length, candles), kind === 'ma' ? '#57b8ff' : '#f3a74b')]
+    return study
+  }
   if (kind === 'macd') {
     study.title = `MACD (${p.fastLength}, ${p.slowLength}, ${p.signalLength})`
     study.format = 'price'
