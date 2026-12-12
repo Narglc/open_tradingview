@@ -8,6 +8,7 @@ import { createInspector } from './inspector.js'
 import { createStudyManager } from './study-manager.js'
 import { barTime, createHistoryView } from './history.js'
 import { $, assets, el, icon, intervals, notify, periodName } from './ui.js'
+import { createCacheDialog } from './cache-dialog.js'
 import { createProfileDialog } from './profile-dialog.js'
 import { workspace, persist, profiles } from './workspace.js'
 import { createQuotePanel } from './quote-panel.js'
@@ -66,7 +67,8 @@ const historyView = createHistoryView(() => market, async focus => {
   $('history-state').textContent = status || label
 }, () => builtinHistory(workspace.studies))
 function chartFrame() {
-  return market && historyView.bars ? { ...market, historical: true, candles: historyView.bars } : market
+  if (!market || !historyView.bars) return market
+  return { ...market, historical: true, candles: historyView.bars, candlesAsOf: historyView.confirmedThrough }
 }
 let exportReady = false
 let exporting = false
@@ -432,6 +434,24 @@ function setMode(mode) {
 }
 $('chart-mode').hidden = false
 setMode(workspace.mode)
+const cacheDialog = createCacheDialog({
+  button: $('cache-button'),
+  workspace,
+  cancelLocate: historyView.cancelLocate,
+  locate(symbol, interval, time) {
+    const changing = !market || symbol !== workspace.symbol || interval !== workspace.interval
+    const load = changing ? signal => readMarket(symbol, interval, true, signal) : undefined
+    return historyView.locate(time, frame => {
+      historicalInstant = time
+      if (!changing) return
+      startMarketChange()
+      workspace.symbol = symbol
+      workspace.interval = interval
+      persist()
+      connectMarket(frame)
+    }, load, { symbol, interval })
+  },
+})
 const profileDialog = createProfileDialog($('profile-button'), profiles, () => {
   layout.reset()
   studyManager.reset()
@@ -580,6 +600,7 @@ document.addEventListener('keydown', (event) => {
     a: () => $('alerts-button').click(),
     l: () => layout.open(),
     w: profileDialog.open,
+    c: cacheDialog.open,
     '?': dialogs.help,
     Escape: () => {
       setTool('crosshair')

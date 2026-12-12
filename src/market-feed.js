@@ -123,7 +123,8 @@ export function watchMarket({ symbol, interval, onFrame, onError, initial, quote
   if (initial) {
     lastPoll = Date.now()
     useHttp(initial)
-    schedule()
+    if (initial.mode === 'snapshot') refresh()
+    else schedule()
   } else refresh(true)
   return () => {
     controller.abort()

@@ -32,6 +32,7 @@ export const constants = new Map([
   ...Object.entries(palette).map(([key, value]) => ['color.' + key, value]),
   ...[
     ...shapeMap.keys(),
+    'barmerge.gaps_off', 'barmerge.gaps_on', 'barmerge.lookahead_off', 'barmerge.lookahead_on',
     'location.abovebar',
     'location.belowbar',
     'plot.style_line',
@@ -89,7 +90,9 @@ const signatures = {
   'ta.crossover': 'source1 source2',
   'ta.crossunder': 'source1 source2',
   'ta.cross': 'source1 source2',
-  security: 'symbol resolution expression | lookahead',
+  security: 'symbol resolution expression gaps lookahead',
+  'request.security': 'symbol timeframe expression gaps lookahead',
+  'input.timeframe': 'defval title options | group tooltip inline',
   heikinashi: 'symbol',
 }
 const inputTypes = ['int', 'float', 'string', 'bool', 'source', 'color']

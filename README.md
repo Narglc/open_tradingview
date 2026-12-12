@@ -29,7 +29,11 @@ npm start
 
 ## 历史数据与本地缓存
 
-工作台自动把已收盘的 OKX 现货 K 线保存到 `.runtime/candles.sqlite`，重启后可复用，无需启动独立数据库。历史请求按币种、周期和开盘时间读取。只有整页 300 根连续且已收盘时才直接返回本地数据，有缺口时向 OKX 查询并写回。可在浏览器网络面板查看 `/api/history` 的 `X-OpenChart-Cache` 响应头，`HIT` 表示本地命中。实时行情仍需要网络。
+工作台自动把已收盘的 OKX 现货 K 线保存到服务端的 `.runtime/candles.sqlite`，重启后可复用，无需启动独立数据库。按 `C` 或点左下角「历史缓存」可查看 SQLite 逻辑容量、各币对和周期的覆盖范围、根数及缺口。缺口只统计首尾两根之间缺失的 K 线。选中一组后，右侧按从新到旧的顺序列出最近 100 个连续片段。
+
+- **跳转主图**。点击片段的起止时间或输入 UTC 日期，再点「跳转主图」。本机有目标 K 线时，直接打开包含它的连续片段，最多 300 根，短片段也能离线打开。没有目标数据时尝试从 OKX 读取。成功后才切换币对与周期，点「回到最新」退出历史浏览。
+- **补齐缺口**。点「选择缺口末根」，或输入希望补到的日期。预览范围后点「向前补齐」，从选定时间往更早的方向读取 1 至 5 页，每页最多 300 根。遇到异常、缺口或数据起点会停止。可随时取消后续请求，已经写入的记录会保留。返回根数包含已缓存的记录。
+- **检查命中**。普通翻页和补齐只在本地有整页连续的 300 根已收盘 K 线时命中，否则请求 OKX 并写回。缓存页跳转会给 `/api/history` 带上开盘时间参数 `at`（Unix 秒），允许返回短片段。响应头 `X-OpenChart-Cache: HIT` 表示本地命中。断网时需要保持本机服务运行，实时行情和缓存以外的数据仍需联网。
 
 已有 Freqtrade 下载的 OKX 现货 Feather 文件时，可以在项目根目录选择执行一次导入。下面的命令使用 uv 临时加载 PyArrow，也可在安装了 PyArrow 的 Python 环境中直接运行脚本。
 
@@ -85,13 +89,32 @@ uv run --no-project --with pyarrow python scripts/import-okx.py /path/to/user_da
 
 当前支持历史引用、条件分支、自定义函数、元组、常用均线、ATR、RSI、标准差和交叉计算，支持 `plot`、`plotshape`、`fill`、`hline` 和 `barcolor`。可以用 `[_, upper, lower] = ta.bb(close, 20, 2)` 或 `[_, _, hist] = ta.macd(close, 12, 26, 9)` 读取多个返回值，也能用 `ta.highest(20)[1]` 和 `ta.lowest(20)[1]` 查看前一根的区间高低点。
 
-脚本使用跨品种或跨周期取数、循环等未支持的表达式时，编辑器会显示错误并保留原图。回放和策略回测留到下一阶段。
+### 跨周期指标
+
+按 `I` 搜索「跨周期 EMA」。默认在 5 分钟主图上显示 1 小时 EMA，长度为 20。在指标设置里可以修改「参考周期」和「EMA 周期」，选「自动」时会随主图切换。也可以在 5 分钟主图按 `P`，粘贴以下源码试用 1 小时 RSI。
+
+```pine
+//@version=6
+indicator("跨周期 RSI", overlay=false)
+tf = input.timeframe("60", "参考周期", options=["15", "60", "240", "1D"])
+length = input.int(14, "RSI 周期", minval=1)
+value = request.security(syminfo.tickerid, tf, ta.rsi(close, length))
+plot(value, "RSI", color=#a78bfa, linewidth=2)
+hline(70)
+hline(30)
+```
+
+- `request.security()` 和 v4 的 `security()` 支持同交易所同币对、同周期或主图周期的整数倍。分钟用 `"1"` 至 `"1440"`，日线用 `"D"` 或 `"1D"`，周线用 `"W"` 或 `"1W"`。日线从 UTC 零点起算，周线从周一 UTC 零点起算。
+- 仅用主图已加载的 K 线在浏览器内聚合。大周期必须完整且收盘才发布，实时期间不会返回尚在形成的大周期值。目标周期中的均线、历史引用和元组按目标周期独立计算。窗口开头不完整的周期会跳过，历史不足时可点「更早」加载更多数据，预热长度会影响均线结果。
+- 默认 `barmerge.gaps_off` 沿用上次结果，`barmerge.gaps_on` 仅在结果发布时返回值。大周期的 `barmerge.lookahead_on` 只接受明确引用前一根或更早的表达式，例如 `close[1]`，在下一根大周期开盘时发布。
+- 暂不支持跨币对、低于主图的周期、动态切换请求、嵌套请求、引用可变全局变量或循环。每个脚本最多执行 40 个请求调用点。编辑器会提示错误并保留原图。回放和策略回测仍在后续计划中。
 
 ## 代码结构
 
 - `src/main.js` 连接工作区、主图和交互事件。`src/workspace-store.js` 管理工作区存储、旧版配置和备份，`src/workspace.js` 提供默认指标及模板，`src/study-manager.js` 管理指标计算、参数提交和结果缓存。
 - `src/market-feed.js` 协调快照、轮询与增量推送，`src/okx-stream.js` 管理 WebSocket 连接和订阅，`src/quote-panel.js` 更新报价视图。
-- `src/history.js` 管理历史窗口，`server/market.mjs` 向交易所取数，`server/candle-store.mjs` 管理本地缓存。
+- `src/pine/security.js` 聚合大周期数据，管理跨周期表达式的依赖与结果发布时间。
+- `src/history.js` 管理历史窗口，`src/cache-dialog.js` 提供缓存查看和补齐。服务器通过 `server/market.mjs` 取数，`server/candle-store.mjs` 管理 SQLite，`server/cache-stats.mjs` 分批统计覆盖与连续段。
 - `src/alerts-engine.js` 与 `src/alerts.js` 分别处理条件计算和界面。`src/multichart*.js` 管理布局、订阅和独立图表。未完成的优化见 [todo.md](todo.md)。
 
 ## 验证

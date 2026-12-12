@@ -829,6 +829,19 @@ dd {
   align-items: center;
   gap: 6px;
 }
+#cache-button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  padding: 3px 8px 3px 0;
+  color: var(--text);
+  white-space: nowrap;
+  border-right: 1px solid var(--line);
+}
+#cache-button:hover, #cache-button:focus-visible {
+  color: var(--mint);
+}
 .status-left > span {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -133,4 +133,18 @@ plot(trail, "Supertrend", direction < 0 ? color.teal : color.red, linewidth=2)
 plotshape(showTurns and turn < 0, "转多", shape.triangleup, location.belowbar, color.teal, text="转多")
 plotshape(showTurns and turn > 0, "转空", shape.triangledown, location.abovebar, color.red, text="转空")`,
   },
+  {
+    id: 'htf',
+    name: '跨周期 EMA',
+    author: 'OpenChart 原创',
+    source: `//@version=6
+// OpenChart 原创示例。分钟周期用数字表示，留空时自动选择更大周期。
+indicator("跨周期 EMA", overlay=true)
+tf = input.timeframe("", "参考周期", options=["", "5", "15", "30", "60", "240", "1D", "1W"])
+length = input.int(20, "EMA 周期", minval=1, maxval=5000)
+autoTf = timeframe.period == "1" ? "15" : timeframe.period == "60" ? "240" : timeframe.period == "240" ? "1D" : timeframe.period == "1D" ? "1W" : "60"
+target = tf == "" ? autoTf : tf
+average = request.security(syminfo.tickerid, target, ta.ema(close, length), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+plot(average, "大周期 EMA", color=#e4af52, linewidth=2)`,
+  },
 ]

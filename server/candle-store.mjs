@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { cacheSegments, cacheSummary } from './cache-stats.mjs'
 
 const defaultFile = fileURLToPath(new URL('../.runtime/candles.sqlite', import.meta.url))
 
@@ -27,6 +28,18 @@ export function openCandleStore(file = defaultFile) {
       low=excluded.low,close=excluded.close,volume=excluded.volume`)
     const saved = new Map()
     return {
+      async cache(symbol, interval, step) {
+        if (!db) return null
+        // A separate WAL snapshot stays consistent across yields without
+        // holding a transaction on the live candle writer.
+        const reader = file === ':memory:' ? db : new sqlite.DatabaseSync(file, { readOnly: true })
+        try {
+          if (reader !== db) reader.exec('BEGIN')
+          return await (symbol ? cacheSegments(reader, symbol, interval, step) : cacheSummary(reader))
+        } finally {
+          if (file !== ':memory:') reader.close()
+        }
+      },
       read(symbol, interval, step, last, count) {
         if (!db || last + step > Date.now() / 1000) return null
         try {
@@ -34,6 +47,24 @@ export function openCandleStore(file = defaultFile) {
           const rows = query.all(symbol, interval, first, last)
           if (rows.length !== count || rows.some((row, i) => row.time !== first + i * step)) return null
           return rows.map(row => ({ ...row }))
+        } catch (error) {
+          disable(error)
+          return null
+        }
+      },
+      readAround(symbol, interval, step, target, before, count) {
+        const span = (count - 1) * step
+        // Even a distant cursor can use at most count - 1 bars to the right.
+        const last = Math.min(before - 1, target + span, Math.floor(Date.now() / 1000) - step)
+        if (!db || target > last) return null
+        try {
+          const rows = query.all(symbol, interval, target - span, last)
+          let left = rows.findIndex(row => row.time === target)
+          if (left < 0) return null
+          let right = left
+          while (rows[right + 1]?.time === rows[right].time + step) right++
+          while (right - left + 1 < count && rows[left - 1]?.time === rows[left].time - step) left--
+          return rows.slice(left, right + 1).map(row => ({ ...row }))
         } catch (error) {
           disable(error)
           return null

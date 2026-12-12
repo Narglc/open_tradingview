@@ -3,6 +3,14 @@ import { snapshotStudies } from './templates.js'
 import { styleControls } from './study-style.js'
 import { createSourceEditor } from './pine-editor.js'
 
+function timeframeLabel(value, study) {
+  if (value === '') return study.exampleId === 'htf' ? '自动' : '图表周期'
+  if (/^1?D$/.test(value)) return '1 天'
+  if (/^1?W$/.test(value)) return '1 周'
+  if (/^[1-9]\d*$/.test(value)) return value % 60 ? value + ' 分钟' : value / 60 + ' 小时'
+  return String(value)
+}
+
 export function createDialogs(api) {
   const dialog = $('modal')
   const content = $('dialog-content')
@@ -225,7 +233,8 @@ export function createDialogs(api) {
           ? def.options
           : ['open', 'high', 'low', 'close', 'hl2', 'hlc3', 'ohlc4']
         for (const option of choices) {
-          const opt = el('option', '', String(option))
+          const label = def.type === 'timeframe' ? timeframeLabel(option, study) : String(option)
+          const opt = el('option', '', label)
           opt.value = String(option)
           field.append(opt)
         }
@@ -262,6 +271,7 @@ export function createDialogs(api) {
     const plots = api.plots(id)
     const styles = styleControls(form, plots, study.plotStyles)
     if (!fields.length && !candleColor && !plots.length) form.append(el('p', 'empty-list', '此指标未声明可调参数'))
+    if (api.studyError(id)) showError(error, api.studyError(id))
     const save = el('button', 'primary-action', '应用参数')
     save.type = 'submit'
     const back = button('管理指标', () => library('active'), 'secondary-action')
@@ -536,6 +546,7 @@ export function createDialogs(api) {
       ['条件提醒', 'A'],
       ['多图布局', 'L'],
       ['管理工作区', 'W'],
+      ['历史缓存', 'C'],
       ['关闭窗口', 'Esc'],
       ['固定这根 K 线的读数', '单击主图'],
       ['定位到历史日期（UTC）', 'G'],

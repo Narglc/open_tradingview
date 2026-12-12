@@ -7,6 +7,8 @@ import { verifyHistory } from './history.browser.mjs'
 import { verifyIndicatorWorkflow } from './indicator-workflow.browser.mjs'
 import { verifyAlerts } from './alerts.browser.mjs'
 import { verifyMultichart } from './multichart.browser.mjs'
+import { verifySecurity } from './pine-security.browser.mjs'
+import { verifyCache } from './cache.browser.mjs'
 import { verifyWorkers } from './pine-workers.browser.mjs'
 import { verifyProfiles } from './profiles.browser.mjs'
 import { verifyStream } from './stream.browser.mjs'
@@ -195,6 +197,8 @@ try {
   await verifyStream(browser, base)
   await verifyProfiles(browser, base, shots)
   await verifyWorkers(browser, base)
+  await verifySecurity(browser, base, shots)
+  await verifyCache(browser, base, shots)
   console.log(
     'Workspace checks passed, including mobile, parameters, duplicates, paste, errors and persistence.',
   )

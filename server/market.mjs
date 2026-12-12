@@ -223,13 +223,13 @@ async function refreshSeries(symbol, interval, key, seconds, cached) {
 
 export class MarketParameterError extends RangeError {}
 
-function marketPeriod(symbol, interval) {
+export function marketPeriod(symbol, interval) {
   if (!symbols.includes(symbol)) throw new MarketParameterError('Unsupported market symbol');
   if (!Object.hasOwn(periods, interval)) throw new MarketParameterError('Unsupported market interval');
   return periods[interval];
 }
 
-export async function getHistory(symbol, interval, before, store) {
+export async function getHistory(symbol, interval, before, store, at = null) {
   const [bar, seconds] = marketPeriod(symbol, interval);
   if (typeof before === 'string' && /^\d+$/.test(before)) before = Number(before);
   if (!Number.isSafeInteger(before) || before <= 0 || !Number.isSafeInteger(before * 1000)) {
@@ -240,7 +240,17 @@ export async function getHistory(symbol, interval, before, store) {
   const latest = Math.floor((before - 1) / seconds) * seconds;
   const current = Math.floor(nowSeconds() / seconds) * seconds;
   const closed = latest < current;
-  const local = closed && store?.read(symbol, interval, seconds, latest, pageSize);
+  // An explicit cache jump can use a shorter local segment. Ordinary paging
+  // and backfill require a complete page and retain the exchange cursor.
+  let local;
+  if (at !== null) {
+    if (typeof at === 'string' && /^\d+$/.test(at)) at = Number(at);
+    if (!Number.isSafeInteger(at) || at <= 0 || at % seconds !== 0 || at > latest ||
+        at <= latest - pageSize * seconds) throw new MarketParameterError('Invalid cache target');
+    if (at < current) local = store?.readAround(symbol, interval, seconds, at, Math.min(before, current), pageSize);
+  } else if (closed) {
+    local = store?.read(symbol, interval, seconds, latest, pageSize);
+  }
   if (local) return { symbol, interval, exchange: 'OKX', candles: local, hasMore: true, local: true };
   // Never share a forming page (even in flight) with a post-close reader.
   const key = closed ? url : url + '#' + current;

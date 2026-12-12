@@ -35,10 +35,11 @@ function correctTail(window, final) {
   return window.slice(0, -1).concat(final)
 }
 
-async function fetchPage(market, before, signal) {
+async function fetchPage(market, before, signal, at) {
   const { symbol, interval } = market
   const observedAt = nowSeconds()
   const query = new URLSearchParams({ symbol, interval, before })
+  if (at != null) query.set('at', at)
   const response = await fetch('/api/history?' + query, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   })
@@ -195,7 +196,7 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
       return !signal.aborted
     })
   }
-  async function locate(time, onLocated, loadInterval) {
+  async function locate(time, onLocated, loadInterval, cacheTarget) {
     const original = getMarket()
     if (!original && !loadInterval) throw Error('行情尚在加载')
     if (!Number.isSafeInteger(time) || time <= 0 || time * 1000 > Date.now())
@@ -205,7 +206,8 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
       const market = fresh ? await loadInterval(signal) : original
       if (signal.aborted) return
       if (!Array.isArray(market?.candles) || !market.candles.length || !Object.hasOwn(seconds, market.interval) ||
-          (original && (market.symbol !== original.symbol || market.exchange !== original.exchange)))
+          (cacheTarget ? market.symbol !== cacheTarget.symbol || market.interval !== cacheTarget.interval || market.exchange !== 'OKX'
+            : original && (market.symbol !== original.symbol || market.exchange !== original.exchange)))
         throw Error('行情响应无效')
       const step = seconds[market.interval]
       const target = barTime(time, market.interval)
@@ -213,7 +215,13 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
       const observedAt = nowSeconds()
       const last = existing.at(-1).time
       let selection = { next: existing, earlier: fresh || hasEarlier }
-      if (target < existing[0].time || target > last) {
+      if (cacheTarget) {
+        const before = Math.min(target + 61 * step, barTime(observedAt, market.interval) + step)
+        const page = await fetchPage(market, before, signal, target)
+        if (signal.aborted) return
+        if (!page.candles.some(bar => bar.time === target)) throw Error('所选时间没有可用的 K 线')
+        selection = { next: page.candles, earlier: page.hasMore, local: page.local === true }
+      } else if (target < existing[0].time || target > last) {
         const live = market.candles
         let page
         if (target >= live[0].time && target <= live.at(-1).time) {
@@ -235,7 +243,7 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
       }
       if (signal.aborted) return
       setWindow(selection, market, observedAt, fresh)
-      if (target === last && target + step <= observedAt) tailMayBeOpen = false
+      if (!cacheTarget && target === last && target + step <= observedAt) tailMayBeOpen = false
       error = ''
       retryDirection = null
       publish()
@@ -245,7 +253,7 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
     }, fresh)
     // Paint the requested candle first. Reuse normal paging for extra history
     // so a failed or cancelled warm-up cannot roll back the successful jump.
-    if (!location) return
+    if (!location || cacheTarget) return
     for (let i = 0; i < 3 && bars && hasEarlier; i++) {
       const available = 1 + (location.target - bars[0].time) / location.step
       if (available >= lookback() || !await extend('older')) break
@@ -261,5 +269,13 @@ export function createHistoryView(getMarket, onChange, onState, lookback = () =>
       publish()
     }
   }
-  return { get bars() { return bars }, extend, locate, goLive, reset, cancelLocate, refreshClosed, updateControls: publish }
+  return {
+    get bars() { return bars },
+    // An offline page can be newer than its bundled quote snapshot.
+    get confirmedThrough() {
+      if (!bars) return
+      return bars.at(-1).time + (tailMayBeOpen ? 0 : seconds[getMarket().interval])
+    },
+    extend, locate, goLive, reset, cancelLocate, refreshClosed, updateControls: publish,
+  }
 }

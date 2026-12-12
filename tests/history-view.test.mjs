@@ -523,3 +523,42 @@ test('a failed interval change leaves an old forming tail eligible for correctio
   assert.equal(view.bars.at(-1).volume, 7)
   assert.equal(fetch.mock.callCount(), 1)
 })
+
+test('cache jumps explicitly select a market and open even isolated local segments, with no background backfill', async t => {
+  const { view, market, states, focuses } = setup(() => 500)
+  const eth = { ...market, symbol: 'ETH' }
+  const requested = { symbol: 'ETH', interval: '5m' }
+  const target = openTime - 800 * step
+  eth.candlesAsOf = target - step
+  const slice = bars(target, 3)
+  let accept = 0
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    ...eth, candles: slice, hasMore: true, local: true,
+  }))
+  await view.locate(target + 6, frame => { Object.assign(market, frame); accept++ }, async () => eth, requested)
+  assert.equal(fetch.mock.callCount(), 1)
+  const query = new URL(fetch.mock.calls[0].arguments[0], 'http://local').searchParams
+  assert.equal(query.get('at'), String(target))
+  assert.equal(query.get('symbol'), 'ETH')
+  assert.equal(accept, 1)
+  assert.deepEqual(view.bars, slice)
+  assert.equal(view.confirmedThrough, target + 3 * step)
+  assert.deepEqual(focuses, [target])
+  assert.equal(states.at(-1).localPage, true)
+})
+
+test('cache navigation rejects a different symbol or failed page before touching the original selection', async t => {
+  const { view, market, states } = setup()
+  const eth = { ...market, symbol: 'ETH' }
+  const next = { symbol: 'ETH', interval: '5m' }
+  const commit = t.mock.fn()
+  await view.locate(openTime)
+  const original = view.bars
+  const before = states.at(-1)
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, {status:503}))
+  await assert.rejects(view.locate(openTime,commit,async () => market,next), /无效/)
+  await assert.rejects(view.locate(openTime,commit,async () => eth,next), /503/)
+  assert.equal(commit.mock.callCount(), 0)
+  assert.equal(view.bars, original)
+  assert.deepEqual(states.at(-1), before)
+})

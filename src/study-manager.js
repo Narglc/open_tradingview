@@ -24,7 +24,7 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
       return saved.output
     if (study.kind === 'pine') {
       return runPine(study.source, frame.candles, study.params || {}, {
-        symbol: frame.symbol, interval: frame.interval, exchange: frame.exchange,
+        symbol: frame.symbol, interval: frame.interval, exchange: frame.exchange, asOf: frame.candlesAsOf ?? frame.asOf,
       }, current)
     }
     return computeBuiltin(study.builtin, study.params || {}, frame.candles)
@@ -67,8 +67,8 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
         studies.push(forChart(spec, entry.value))
       } else {
         const message = entry.reason?.message || '指标计算失败'
-        if (errors.get(spec.id) !== message) notify(spec.name + ' · ' + message)
-        errors.set(spec.id, message)
+        if (errors.get(spec.id)?.message !== message) notify(spec.name + ' · ' + message)
+        errors.set(spec.id, { message, inputs: entry.reason?.inputs })
       }
     }
     const failed = specs.filter(s => s.visible !== false && errors.has(s.id))
@@ -160,7 +160,7 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
       // Read the new input declarations in the same bounded worker as the chart.
       const frame = requireMarket()
       const next = await runPine(source, frame.candles.slice(0, 1), {}, {
-        symbol: frame.symbol, interval: frame.interval, exchange: frame.exchange,
+        symbol: frame.symbol, interval: frame.interval, exchange: frame.exchange, asOf: frame.candlesAsOf ?? frame.asOf,
       })
       if (!isOpen() || !isCurrentEdit()) return
       study.params = compatibleInputs(previous.inputs, next.inputs, old.params)
@@ -225,12 +225,12 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
     remove,
     inputs(id) {
       const spec = workspace.studies.find((s) => s.id === id)
-      return spec?.kind === 'builtin' ? builtins.get(spec.builtin).inputs : results.get(id)?.output.inputs || []
+      return spec?.kind === 'builtin' ? builtins.get(spec.builtin).inputs : results.get(id)?.output.inputs ?? errors.get(id)?.inputs ?? []
     },
     hasBarColors: (id) => !!results.get(id)?.output.barColors?.length,
     plots: id => results.get(id)?.output.plots ?? [],
     studyTitle: id => results.get(id)?.output.title,
-    studyError: (id) => errors.get(id),
+    studyError: (id) => errors.get(id)?.message,
     templates,
     applyTemplate: t => applyStudies(t.studies),
     undoTemplate: () => workspace.previousStudies && applyStudies(workspace.previousStudies, true),

@@ -1,3 +1,4 @@
+import { createRequest } from './security.js'
 import { prepare } from './program.js'
 import { comparisonValue, constants, sources, marketValue, ta, withTransparency } from './builtins.js'
 import { draw, inputValue } from './output.js'
@@ -83,6 +84,11 @@ export function interpret(source, candles, params = {}, context = {}) {
       throw Error(`第 ${i + 1} 根蜡烛无效，时间必须严格递增`)
   }
   for (const key of Object.keys(params)) if (!p.inputIds.has(key)) throw Error('未知输入参数 ' + key)
+  const budget = { operations: 0, history: 0, frames: 1, requests: 0, cache: new Map() }
+  return evaluate(p, candles, params, context, budget)
+}
+
+function evaluate(p, candles, params, context, budget, remote = false) {
   const result = { title: '', overlay: false, inputs: [], plots: [], fills: [], markers: [], levels: [] }
   const global = frame(),
     active = new Set(),
@@ -102,18 +108,14 @@ export function interpret(source, candles, params = {}, context = {}) {
       ['color.yellow', '#FFEB3B'],
     ])
       info.set(key, value)
-  let i = 0,
-    operations = 0,
-    line = 1,
-    frameCount = 1,
-    historySize = 0
+  let i = 0, line = 1
   const charge = (amount = 1) => {
-    operations += amount
-    if (operations > 30000000) throw Error('Pine 运算量超限，请缩短历史或周期')
+    budget.operations += amount
+    if (budget.operations > 30000000) throw Error('Pine 运算量超限，请缩短历史或周期')
   }
   function reserveHistory(size) {
-    historySize += size
-    if (historySize > 1000000) throw Error('历史缓存超限')
+    budget.history += size
+    if (budget.history > 1000000) throw Error('历史缓存超限')
   }
   function newWindow(size) {
     reserveHistory(size)
@@ -211,7 +213,22 @@ export function interpret(source, candles, params = {}, context = {}) {
     let field = inputs.get(n)
     if (field) return field.type === 'source' ? read(field.value, global) : field.value
     const v = Object.create(null)
-    for (const [key, arg] of n.named) v[key] = expr(arg, f)
+    for (const [key, arg] of n.named) {
+      if (n.request && key === 'expression') continue
+      v[key] = expr(arg, f)
+    }
+    if (n.request) {
+      if (remote) throw Error('不支持嵌套 request.security')
+      if (!state.project) {
+        if (++budget.requests > 40) throw Error('每个脚本最多使用 40 个跨周期请求')
+        state.project = createRequest(n, v, {
+          program: p, candles, info, line, charge, cache: budget.cache, asOf: context.asOf,
+          evaluate: (body, bars, interval) =>
+            evaluate({ ...p, body }, bars, params, { ...context, interval }, budget, true),
+        })
+      }
+      return state.project(i, v)
+    }
     if (n.id) {
       field = inputValue(n, v, params, result.inputs)
       inputs.set(n, field)
@@ -221,7 +238,7 @@ export function interpret(source, candles, params = {}, context = {}) {
     if (fn) {
       if (active.has(fn) || active.size >= 32) throw Error('不支持递归或超过 32 层的函数调用')
       if (!state.frame) {
-        if (++frameCount > 4000) throw Error('函数调用点过多')
+        if (++budget.frames > 4000) throw Error('函数调用点过多')
         state.frame = frame()
       }
       active.add(fn)
@@ -315,6 +332,14 @@ export function interpret(source, candles, params = {}, context = {}) {
     }
     return value
   }
+  // Each request has its own variables, history and TA state. All evaluators
+  // share one budget, and the parent advances this one only at publication.
+  if (remote) return index => {
+    i = index
+    const value = block(p.body, global)
+    commit(global)
+    return value
+  }
   try {
     for (i = 0; i < Math.max(1, candles.length); i++) {
       block(p.body, global)
@@ -330,6 +355,10 @@ export function interpret(source, candles, params = {}, context = {}) {
     result.markers.sort((a, b) => a.time - b.time)
     return result
   } catch (e) {
-    throw Error(`Pine 第 ${line} 行：${e.message}`)
+    const error = Error(`Pine 第 ${line} 行：${e.message}`)
+    // A valid saved timeframe can become invalid when the chart changes.
+    // Let settings repair it after reload without exposing partial plot values.
+    if (result.inputs.length === p.inputIds.size) error.inputs = result.inputs
+    throw error
   }
 }

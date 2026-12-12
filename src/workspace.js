@@ -59,6 +59,7 @@ const catalog = [
         range: '区间过滤通道 · Pine v5 示例',
         ut: 'ATR 跟踪信号 · Pine v4 示例',
         qqe: '双 QQE 动量柱 · Pine v6 示例',
+        htf: '跨周期 EMA · 只使用已收盘的大周期 K 线',
         supertrend: '超级趋势 · ATR 趋势跟踪',
       }[item.id] || item.author,
   })),

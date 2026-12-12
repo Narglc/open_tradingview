@@ -39,7 +39,7 @@ export function inputValue(node, v, params, inputs) {
         ? Number.isInteger(val)
         : type === 'float'
           ? Number.isFinite(val)
-          : ['string', 'color', 'source'].includes(type) && typeof val === 'string'
+          : ['string', 'color', 'source', 'timeframe'].includes(type) && typeof val === 'string'
   if (
     !valid ||
     (meta.min != null && val < meta.min) ||

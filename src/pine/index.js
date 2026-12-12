@@ -48,7 +48,7 @@ function execute(worker, { input, resolve, reject }) {
         worker.terminate()
       }, 30000)
       idle.add(slot)
-      if (result.error) reject(Error(result.error))
+      if (result.error) reject(Object.assign(Error(result.error), { inputs: result.inputs }))
       else resolve(result.result)
     }
     drain()

@@ -126,6 +126,7 @@ export function prepare(source) {
             'ta.stdev': ['source', 'length'],
             'ta.change': ['source'],
             security: ['symbol', 'resolution', 'expression'],
+            'request.security': ['symbol', 'timeframe', 'expression'],
           }[n.name] ?? (n.name.startsWith('input') ? ['defval'] : positional))
       const missing = required.filter((k) => !n.named.has(k))
       if (missing.length) fail(`函数实参不完整 ${n.name}，缺少 ${missing.join('、')}`)
@@ -140,16 +141,25 @@ export function prepare(source) {
       }
       if (['int', 'float', 'bool'].includes(n.name) && n.named.get('x')?.constType) n.constType = n.name
       if (n.name === 'color.new' && [...n.named.values()].every((arg) => arg.constType)) n.constType = 'color'
-      if (n.name === 'security') {
+      if (n.name === 'request.security' || n.name === 'security') {
         const a = n.named
         const symbol = a.get('symbol')
+        if (n.name === 'request.security' || symbol.name !== 'heikinashi') {
+          if (scope !== globals) fail('请在全局作用域调用 request.security')
+          if (n.name === 'security') {
+            a.set('timeframe', a.get('resolution'))
+            a.delete('resolution')
+          }
+          n.request = true
+          return
+        }
         if (
           symbol?.kind !== 'call' ||
           symbol.name !== 'heikinashi' ||
           symbol.named.get('symbol')?.name !== 'syminfo.tickerid' ||
           a.get('resolution')?.name !== 'timeframe.period' ||
           a.get('expression')?.name !== 'close' ||
-          (a.has('lookahead') && a.get('lookahead').value !== false)
+          a.has('gaps') || (a.has('lookahead') && a.get('lookahead').value !== false)
         )
           fail('security 仅支持当前品种同周期的 Heikin Ashi 收盘价')
       }
@@ -197,6 +207,7 @@ export function prepare(source) {
           s.kind === 'assign' && !s.update && s.names.length === 1 ? s.names[0] : null,
           top,
         )
+        if (s.value.request) s.value.width = s.names?.length ?? 1
         if (s.kind === 'assign')
           for (const name of s.names) {
             if (name === '_' && !s.update) continue
