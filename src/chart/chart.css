@@ -127,3 +127,7 @@
 .otv-chart-buttons button { appearance: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 3px; width: 21px; height: 21px; background: transparent; color: #8a97ac; cursor: pointer; }
 .otv-chart-buttons button:hover, .otv-chart-buttons button:focus-visible { background: #263044; color: #ebf0f9; }
 .otv-chart-buttons svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+.otv-chart-envelope strong { flex-shrink: 1; min-width: 35px; }
+.otv-chart-mode, .otv-chart-caution { pointer-events: auto; font-size: 10px; }
+.otv-chart-caution { color: #efb265; }

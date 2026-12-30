@@ -26,7 +26,7 @@ export async function verifySecurity(browser, base, shots) {
     await page.keyboard.press('i')
     await btn('添加 跨周期 EMA').click()
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('openchart.workspace.v1'))
-      .studies.some(s => s.exampleId === 'htf'))
+      ?.studies.some(s => s.exampleId === 'htf'))
     await btn('关闭').click()
     const htf = (await saved()).find(s => s.exampleId === 'htf')
     await btn('管理图层').click()

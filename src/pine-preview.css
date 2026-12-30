@@ -1,0 +1,60 @@
+#modal.pine-dialog.with-preview {
+  --graph-height: clamp(140px, 23dvh, 235px);
+  width: min(1160px, calc(100vw - 28px));
+  height: min(780px, calc(100dvh - 48px));
+  max-height: none;
+}
+.with-preview #dialog-content { height: 100%; display: flex; flex-direction: column; }
+.with-preview .pine-workbench {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: 54% 46%;
+}
+.pine-code, .pine-results { min-width: 0; min-height: 0; }
+.pine-results {
+  background: var(--ic-panel);
+  border-left: 1px solid var(--line);
+  padding: 0 18px 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scroll-padding: 25px;
+}
+.pine-results header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  font-size: 14px;
+}
+.pine-results .ic-link { flex-shrink: 0; }
+.pine-results header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pine-results .ic-controls:empty { display: none; }
+.with-preview .pine-code { display: flex; flex-direction: column; background: #131924; }
+.with-preview .source-editor { height: auto; flex: 1; resize: none; }
+.with-preview .editor-info { margin-block: 10px 12px; }
+.with-preview .editor-toolbar { min-height: 56px; }
+.with-preview .dialog-actions { flex: none; }
+.with-preview .form-error { max-height: 16dvh; overflow-y: auto; }
+.pine-issue { margin: 0 16px 12px; font-size: 12px; }
+.pine-dialog .ic-store { color: var(--mint); }
+.pine-dialog .secondary-action { white-space: nowrap; }
+@media (max-width: 800px) {
+  #modal.pine-dialog.with-preview { width: calc(100vw - 12px); height: calc(100dvh - 12px); --graph-height: clamp(124px, 22dvh, 180px); }
+  .with-preview .pine-workbench { display: block; overflow: auto; scrollbar-width: thin; }
+  .with-preview .source-editor { height: clamp(155px, 28dvh, 270px); flex: none; }
+  .pine-results { overflow: visible; padding-inline: 12px; border-left: 0; border-top: 1px solid var(--line); }
+  .pine-results header { min-height: 44px; }
+  .pine-dialog .keyboard-hint { display: none; }
+  .pine-dialog .dialog-actions { padding: 10px; }
+  .pine-dialog .dialog-actions button { padding: 8px; min-height: 39px; }
+  .pine-dialog .pine-toggle { margin-right: auto; }
+  .with-preview .editor-info, .with-preview .editor-toolbar { margin-block: 0; padding-block: 7px; min-height: auto; }
+}
+@media (max-width: 390px) {
+  .pine-dialog .dialog-actions { justify-content: space-between; gap: 3px; padding: 6px; }
+  .pine-dialog .dialog-actions button { font-size: 11px; padding-inline: 6px; }
+  .pine-dialog .pine-toggle { margin-right: 0; }
+}

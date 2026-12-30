@@ -1,6 +1,10 @@
 import './terminal.css'
 import './dialogs.css'
 import './inspector.css'
+import './workbench.css'
+import { createChartSettings, modes } from './chart-settings.js'
+import { createCommandMenu, terminalCommands } from './command-menu.js'
+import { createComparison } from './comparison.js'
 import { createTerminalChart } from './chart/index.js'
 import { builtinHistory } from './chart/builtins.js'
 import { createDialogs } from './dialogs.js'
@@ -31,7 +35,7 @@ const inspector = createInspector($('inspector-panel'), bar => {
   chart.setReadout(bar.time, inspector.pinnedTime === bar.time)
   showOHLC(bar)
 })
-const { showOHLC, renderWatch, renderInstrument, renderQuotes, feed, showDataTime, updateQuotes, quotesHealthy } = createQuotePanel({
+const { tickClock, showOHLC, renderWatch, renderInstrument, renderQuotes, feed, showDataTime, updateQuotes, quotesHealthy } = createQuotePanel({
   workspace, getMarket: () => market, selectedBar: () => inspector.selectedBar, selectSymbol,
 })
 const alerts = createAlerts({ button: $('alerts-button'), notify, currentWorkspace: () => profiles.current.id })
@@ -55,6 +59,7 @@ const historyView = createHistoryView(() => market, async focus => {
   for (const button of nav.querySelectorAll('button')) button.disabled = !market
   nav.querySelector('[data-act="history-older"]').disabled = !market || !!busy || !hasEarlier
   $('quote-label').hidden = !bars
+  tickClock(!!bars)
   $('history-strip').hidden = !bars && !busy && !error && hasEarlier
   $('history-retry').hidden = !retryDirection
   $('history-local').hidden = !localPage || !!busy || !!error
@@ -96,7 +101,20 @@ const chart = createTerminalChart($('chart-host'), {
     updateDrawingButtons()
   },
 })
+let focusedStudies = null
+function focusMain(next) {
+  focusedStudies = next ? new Set(workspace.studies.filter(s => s.visible !== false).map(s => s.id)) : null
+  chart.focusMain(next)
+  const button = $('focus-button')
+  button.setAttribute('aria-pressed', String(next))
+  button.title = next ? '恢复副图 (F)' : '专注主图，暂时收起副图 (F)'
+  button.querySelector('span').textContent = next ? '恢复副图' : '专注主图'
+}
+$('focus-button').addEventListener('click', () => focusMain(!focusedStudies))
 function draw(frame, studies) {
+  $('study-count').textContent = workspace.studies.length
+  // Reveal a new subpane even when it was added through the command menu.
+  if (focusedStudies && studies.some(s => !s.overlay && s.visible && !focusedStudies.has(s.id))) focusMain(false)
   inspector.setData(frame, studies)
   chart.setData({
     candles: frame.candles,
@@ -159,7 +177,7 @@ function favorite(symbol) {
   renderWatch()
 }
 dialogs = createDialogs({
-  workspace,
+  workspace, getChartFrame: chartFrame,
   ...studyManager.actions,
   selectSymbol,
   favorite,
@@ -426,14 +444,30 @@ for (const node of document.querySelectorAll('[data-tool]')) {
   node.addEventListener('click', () => setTool(node.dataset.tool))
 }
 document.querySelector('[data-act="clear-drawings"]').hidden = false
-const modes = { candles: '蜡烛图', line: '折线图', area: '面积图', bars: '美国线' }
 function setMode(mode) {
   workspace.mode = mode
   chart.setMode(mode)
+  $('chart-mode').querySelector('span').textContent = modes[mode]
   $('chart-mode').title = '切换图表样式 · ' + modes[mode]
 }
 $('chart-mode').hidden = false
 setMode(workspace.mode)
+chart.setAppearance(workspace.appearance)
+const settings = createChartSettings({
+  workspace,
+  apply(mode, appearance) {
+    workspace.appearance = appearance
+    setMode(mode)
+    chart.setAppearance(appearance)
+    persist()
+  },
+})
+$('settings-button').addEventListener('click', settings.open)
+const commands = createCommandMenu(() => terminalCommands({
+  workspace, api: studyManager.actions, selectSymbol, selectInterval, setTool, dialogs, assets, periodName,
+}), notify)
+$('command-button').addEventListener('click',commands.open)
+const comparison = createComparison({button: $('compare-button'),workspace})
 const cacheDialog = createCacheDialog({
   button: $('cache-button'),
   workspace,
@@ -453,11 +487,13 @@ const cacheDialog = createCacheDialog({
   },
 })
 const profileDialog = createProfileDialog($('profile-button'), profiles, () => {
+  focusMain(false)
   layout.reset()
   studyManager.reset()
   lastChartKey = ''
   setTool('crosshair')
   setMode(workspace.mode)
+  chart.setAppearance(workspace.appearance)
   setDetailTab(workspace.detailTab, false)
   loadMarket()
   pendingFocus = 'latest'
@@ -583,14 +619,15 @@ document.querySelectorAll('[data-bars]').forEach((btn) =>
   }),
 )
 document.addEventListener('keydown', (event) => {
-  if (
-    document.querySelector('dialog[open]') ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey ||
-    event.target.matches('input,textarea,select')
-  )
+  if (document.querySelector('dialog[open]') || event.target.matches('input,textarea,select') ||
+      event.target.isContentEditable || event.isComposing || event.altKey) return
+  if (event.ctrlKey || event.metaKey) {
+    if (event.key.toLowerCase() === 'k') {
+      event.preventDefault()
+      commands.open()
+    }
     return
+  }
   const action = {
     '/': dialogs.symbols,
     i: () => dialogs.library(),
@@ -601,8 +638,11 @@ document.addEventListener('keydown', (event) => {
     l: () => layout.open(),
     w: profileDialog.open,
     c: cacheDialog.open,
+    b: comparison.open,
+    f: () => focusMain(!focusedStudies),
     '?': dialogs.help,
     Escape: () => {
+      if (focusedStudies) focusMain(false)
       setTool('crosshair')
       if (mobileWatch.matches) setWatch(false)
     },
@@ -613,6 +653,7 @@ document.addEventListener('keydown', (event) => {
   }
 })
 const clock = () => {
+  tickClock(!!historyView.bars)
   $('utc-clock').textContent = new Date().toISOString().slice(11, 19) + ' UTC'
 }
 clock()

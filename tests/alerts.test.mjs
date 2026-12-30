@@ -227,3 +227,14 @@ test('same-named plots in another workspace never inherit a rule on reload, pric
   after.update(market([101], 1), [line('one', [102])])
   assert.deepEqual(after.update(market([103], 1), [line('one', [102])]).map(e => e.right), [102])
 })
+
+test('a band alert cannot switch to a repainting series without the user selecting it', () => {
+  const book = createAlertBook(storage())
+  const band = { ...line('nwe', [101, 101], 'NWE'), repainting: false }
+  book.update(market([100, 100]), [band])
+  book.add({ ...rule, right: JSON.stringify(['nwe', 0]) })
+  assert.match(book.rules[0].right.label, /非重绘/)
+  const events = book.update(market([100, 105]), [{ ...band, repainting: true }])
+  assert.deepEqual(events, [])
+  assert.match(book.sources.get(JSON.stringify(['nwe', 0])).label, /· 重绘/)
+})

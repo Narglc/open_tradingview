@@ -36,6 +36,14 @@ export function createLegend(study, callbacks) {
   const title = document.createElement('strong')
   title.textContent = study.title
   row.append(title)
+  if (study.repainting != null) {
+    row.classList.add('otv-chart-envelope')
+    const mode = document.createElement('span')
+    mode.className = study.repainting || study.warning ? 'otv-chart-caution' : 'otv-chart-mode'
+    mode.textContent = study.warning ? '数据不足' : study.repainting ? '重绘' : '非重绘'
+    mode.title = study.warning || (study.repainting ? '历史轨道与标记可能随最新行情变化' : '只使用当前和更早的 K 线')
+    row.append(mode)
+  }
   const hidden = study.visible === false
   if (hidden) row.classList.add('otv-chart-muted')
   const values = document.createElement('span')

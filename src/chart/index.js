@@ -1,13 +1,14 @@
 import {
   createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries,
-  ColorType, CrosshairMode, LineStyle, createSeriesMarkers,
+  ColorType, CrosshairMode, LineStyle, PriceScaleMode, createSeriesMarkers,
 } from 'lightweight-charts'
-import { computeBuiltin, UP, DOWN } from './builtins.js'
+import { appearance } from './appearance.js'
+import { computeBuiltin } from './builtins.js'
 import { quotePrecision } from '../ui.js'
 import { createLegend } from './legend.js'
 import { createDrawings } from './drawings.js'
 import { createDrawingEditor } from './drawing-editor.js'
-import { drawingPrimitive } from './graphics.js'
+import { drawingPrimitive, extremesPrimitive } from './graphics.js'
 import { exportChartPng } from './snapshot.js'
 import { createStudy, markersFor } from './studies.js'
 import { candleAtTime, centeredRange, restoreRange, watchHistoryEdges } from './viewport.js'
@@ -88,6 +89,8 @@ export function createTerminalChart(container, callbacks = {}) {
   let hoverPaused = false
   let pointerX, pointerY
   let mode = 'candles'
+  let style = appearance()
+  let mainOnly = false
   let priceFormat = basePriceFormat
   let priceSeries
   let priceMarkers
@@ -105,12 +108,36 @@ export function createTerminalChart(container, callbacks = {}) {
     onStorageError: callbacks.onDrawingStorageError,
   })
 
+  function priceStyle() {
+    const { up, down, line } = style
+    const options = { priceLineVisible: style.priceLine }
+    if (mode === 'line') return { ...options, color: line, lineWidth: 2 }
+    if (mode === 'area') return { ...options, lineColor: line, topColor: line + '52', bottomColor: line + '04', lineWidth: 2 }
+    return { ...options, upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false }
+  }
+  function setAppearance(value) {
+    if (disposed) return
+    style = appearance(value)
+    const grid = style.grid === 'dotted' ? { color: '#263042', style: LineStyle.Dotted }
+      : { color: '#1d2430', style: LineStyle.Solid }
+    chart.applyOptions({
+      grid: {
+        horzLines: { ...grid, visible: style.grid !== 'none' },
+        vertLines: { ...grid, visible: ['dotted', 'solid'].includes(style.grid) },
+      },
+      crosshair: { mode: style.magnet ? CrosshairMode.Magnet : CrosshairMode.Normal },
+    })
+    // The oscillator and volume axes keep their own linear scale.
+    mainPane.priceScale('right').applyOptions({
+      mode: style.scale === 'log' ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+      invertScale: style.inverted,
+    })
+    priceSeries.applyOptions(priceStyle())
+    queueLayout()
+  }
   function addPriceSeries() {
-    const options = { priceFormat, priceLineColor: '', priceLineWidth: 1 }
-    if (mode === 'line') Object.assign(options, { color: '#6a9dff', lineWidth: 2 })
-    else if (mode === 'area') Object.assign(options, { lineColor: '#6a9dff', topColor: 'rgba(72,124,236,0.34)', bottomColor: 'rgba(72,124,236,0.02)', lineWidth: 2 })
-    else Object.assign(options, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false })
-    priceSeries = chart.addSeries(modes[mode], options, 0)
+    priceSeries = chart.addSeries(modes[mode], { priceFormat, ...priceStyle() }, 0)
+    priceSeries.attachPrimitive(extremesPrimitive(chart, priceSeries, () => ({ candles, mode, appearance: style, symbol: market.symbol })))
     priceSeries.setSeriesOrder(0)
     priceMarkers = createSeriesMarkers(priceSeries, [])
     drawingLayer = drawingPrimitive(chart, priceSeries, drawings, (shape, size) => editor?.showAnchors(shape, size))
@@ -159,6 +186,7 @@ export function createTerminalChart(container, callbacks = {}) {
     groups = []
     legends = []
     for (const study of studies) {
+      if (mainOnly && !study.overlay) continue
       // Keep the controls reachable when the study's own pane has no height.
       const pane = study.visible === false ? mainPane : records.get(study.id).pane
       let group = groups.find(g => g.pane === pane)
@@ -473,7 +501,7 @@ export function createTerminalChart(container, callbacks = {}) {
         if (!study.overlay) {
           const index = record.pane.paneIndex()
           if (index !== nextPaneIndex) chart.swapPanes(index, nextPaneIndex)
-          record.pane.setVisible(study.visible !== false)
+          record.pane.setVisible(!mainOnly && study.visible !== false)
           nextPaneIndex++
         }
         const paneFormat = study.format === 'price' ? quoteUnitFormat : basePriceFormat
@@ -488,6 +516,16 @@ export function createTerminalChart(container, callbacks = {}) {
       else drawings.select(key)
       updateHover(hoverTime, true)
     } finally { applying = false }
+  }
+
+  function focusMain(value) {
+    if (disposed || mainOnly === value) return
+    mainOnly = value
+    for (const study of studies) {
+      if (!study.overlay) records.get(study.id).pane.setVisible(!mainOnly && study.visible !== false)
+    }
+    buildLegends()
+    setReadout(pinnedTime ?? hoverTime, pinnedTime != null)
   }
 
   function setMode(next) {
@@ -526,5 +564,5 @@ export function createTerminalChart(container, callbacks = {}) {
     timeIndex.clear()
   }
 
-  return { setData, fit, reset, zoom, focusTime, getViewTime, setReadout, destroy, setMode, setTool, undoDrawing, redoDrawing, clearDrawings, exportPng, setVisibleBars }
+  return { setData, fit, reset, zoom, focusTime, getViewTime, setReadout, destroy, setMode, setAppearance, focusMain, setTool, undoDrawing, redoDrawing, clearDrawings, exportPng, setVisibleBars }
 }

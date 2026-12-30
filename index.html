@@ -22,6 +22,9 @@
           <button id="layout-button" data-act="layouts" aria-label="多图布局" title="多图布局 (L)"><i data-icon="grid"></i><span>多图布局</span></button>
         </nav>
         <div class="top-actions">
+          <button id="command-button" title="查找功能 (Ctrl / ⌘ + K)" aria-label="查找功能" aria-haspopup="dialog">
+            <i data-icon="search"></i><span>查找功能</span><kbd>Ctrl K</kbd>
+          </button>
           <span id="feed-state" class="feed-status"><b></b><span>正在连接</span></span>
           <span class="hairline"></span>
           <button class="icon-button" data-act="export-chart" title="导出图表 PNG" aria-label="导出图表 PNG" disabled>
@@ -87,14 +90,20 @@
               <i data-icon="search"></i><strong id="symbol-button-name">BTCUSDT</strong
               ><i data-icon="chevron"></i>
             </button>
+            <button id="compare-button" class="bar-action" title="币种比较 (B)" aria-label="币种比较" aria-haspopup="dialog">
+              <i data-icon="compare"></i><span>比较</span>
+            </button>
             <span class="toolbar-rule"></span>
             <div id="intervals" class="intervals" aria-label="K 线周期"></div>
             <span class="toolbar-rule"></span>
-            <button class="indicator-button" data-act="library">
-              <i data-icon="indicator"></i><span>指标</span>
+            <button class="indicator-button" data-act="library" title="指标中心 (I)" aria-label="指标">
+              <i data-icon="indicator"></i><span>指标<span class="wide-text">中心</span></span>
+            </button>
+            <button class="bar-action" data-act="applied" id="study-button" aria-label="指标参数" title="管理已添加的指标">
+              <i data-icon="sliders"></i><span>指标参数</span><small id="study-count">0</small>
             </button>
             <button class="template-button" data-act="templates" title="指标模板 (T)" aria-label="指标模板">
-              <i data-icon="templates"></i><span>指标模板</span>
+              <i data-icon="templates"></i><span>模板</span>
             </button>
             <button
               class="tool-link mode-button"
@@ -104,7 +113,10 @@
               aria-label="切换图表样式"
               hidden
             >
-              <i data-icon="candles"></i>
+              <i data-icon="candles"></i><span></span>
+            </button>
+            <button id="settings-button" class="bar-action" title="图表设置" aria-label="图表设置" aria-haspopup="dialog">
+              <i data-icon="settings"></i><span>图表设置</span>
             </button>
           </div>
           <section class="chart-stage" aria-label="行情图表">
@@ -121,6 +133,15 @@
                 <div class="heading-quote"><small id="quote-label" hidden>最新报价</small><strong id="heading-price">—</strong></div>
                 <span id="heading-change"></span>
               </div>
+              <div class="market-metric market-band">
+                <div><small>24h 区间</small><span class="quote-track"><i id="band-marker" hidden></i></span></div>
+                <strong><span id="band-low">—</span> <em>–</em> <span id="band-high">—</span></strong>
+              </div>
+              <div class="market-metric market-size"><small>24h 成交量</small><strong id="band-volume">—</strong></div>
+              <div class="market-metric market-clock"><small id="candle-label">距收盘</small><strong id="candle-clock">—</strong></div>
+              <button class="bar-action" id="focus-button" aria-label="专注主图" aria-pressed="false" title="专注主图，暂时收起副图 (F)">
+                <i data-icon="focus"></i><span>专注主图</span>
+              </button>
               <button
                 class="icon-button chart-fit"
                 data-act="reset"
@@ -131,7 +152,9 @@
               </button>
             </div>
             <div class="ohlc-row">
+              <time id="bar-stamp"></time>
               <div class="ohlc" id="ohlc" aria-label="K 线开高低收"></div>
+              <span id="bar-extra"></span>
               <button id="study-errors" data-act="applied" hidden></button>
             </div>
             <div class="history-strip" id="history-strip" hidden>
@@ -166,13 +189,21 @@
         <aside class="watch-panel" aria-label="自选行情">
           <div class="watch-heading">
             <h2><i data-icon="watchlist"></i>自选列表</h2>
+            <button class="icon-button" id="filter-button" aria-label="筛选自选" title="筛选自选" aria-expanded="false" aria-controls="watch-search"><i data-icon="search"></i></button>
             <button class="icon-button" data-act="symbols" title="管理自选交易对" aria-label="管理自选交易对">
               <i data-icon="plus"></i></button
             ><button class="icon-button mobile-close" data-act="watch" aria-label="关闭自选列表">
               <i data-icon="close"></i>
             </button>
           </div>
-          <div class="watch-columns"><span>交易对</span><span>最新价</span><span>24h 涨跌</span></div>
+          <label class="search-field" id="watch-search" hidden><i data-icon="search"></i>
+            <input type="search" id="watch-query" aria-label="筛选自选币种" placeholder="搜索自选币种" autocomplete="off" />
+          </label>
+          <div class="watch-columns">
+            <button data-sort="symbol" aria-label="按交易对排序">交易对</button>
+            <button data-sort="price" aria-label="按最新价排序">最新价</button>
+            <button data-sort="changePct" aria-label="按 24 小时涨跌排序">24h 涨跌</button>
+          </div>
           <div id="watch-rows" class="watch-rows"></div>
           <div class="detail-tabs" role="tablist" aria-label="行情侧栏">
             <button id="readings-tab" role="tab" aria-selected="true" aria-controls="inspector-panel" data-detail-tab="readings"><i data-icon="readings"></i>数据窗口</button>

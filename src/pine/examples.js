@@ -2,6 +2,7 @@
 const rangeUrl = 'https://www.tradingview.com/script/J8GzFGfD/'
 const utUrl = 'https://www.tradingview.com/script/n8ss8BID/'
 const qqeUrl = 'https://www.tradingview.com/script/TpUW4muw/'
+const nweUrl = 'https://www.tradingview.com/script/Iko0E2kL-Nadaraya-Watson-Envelope-LuxAlgo/'
 
 export const pineExamples = [
   {
@@ -114,6 +115,32 @@ plot(slow, "Secondary RSI Histogram", histColor, style=plot.style_columns)
 plot(isUp ? slow : na, "QQE Up Signal", #00c3ff, style=plot.style_columns)
 plot(isDown ? slow : na, "QQE Down Signal", #ff0062, style=plot.style_columns)
 hline(0, "Zero Line", color.white, linestyle=hline.style_dotted)`,
+  },
+  {
+    id: 'nwe',
+    name: 'Nadaraya-Watson Envelope [LUX]',
+    url: nweUrl,
+    author: 'LuxAlgo · OpenChart 独立实现',
+    source: `//@version=6
+// 原指标 LuxAlgo · ${nweUrl}
+// OpenChart 本地扩展 oc.nw 返回高斯核估计、绝对偏差和数据源。
+// 默认历史轨道和标记会重绘。关闭后仅使用当前及更早的 K 线。
+indicator("Nadaraya-Watson Envelope [LUX]", overlay=true)
+bandwidth = input.float(8.0, "带宽 Bandwidth", minval=0.01, step=0.1)
+mult = input.float(3.0, "倍数 Mult", minval=0.0, step=0.1)
+source = input.string("close", "数据源 Source", options=["close", "open", "high", "low", "hl2", "hlc3", "hlcc4", "ohlc4"])
+repaint = input.bool(true, "重绘平滑（历史值会变化）")
+showSignals = input.bool(true, "显示越轨标记")
+
+[estimate, error, price] = oc.nw(source, bandwidth, repaint)
+upper = estimate + mult * error
+lower = estimate - mult * error
+above = repaint ? price > upper and price[1] < upper : ta.crossover(close, upper)
+below = repaint ? price < lower and price[1] > lower : ta.crossunder(close, lower)
+plot(upper, "Upper", #089981, linewidth=2)
+plot(lower, "Lower", #F23645, linewidth=2)
+plotshape(showSignals and above, "Crossover", shape.triangledown, location.abovebar, #F23645)
+plotshape(showSignals and below, "Crossunder", shape.triangleup, location.belowbar, #089981)`,
   },
   {
     id: 'supertrend',

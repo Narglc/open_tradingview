@@ -1,6 +1,8 @@
+import { visibleExtremes } from './appearance.js'
+import { price } from '../ui.js'
 import { anchorIndices, drawingColor, measurementLabels } from './drawings.js'
 
-// Both primitives draw in the chart's CSS-pixel coordinate space. The library
+// Primitives draw in the chart's CSS-pixel coordinate space. The library
 // supplies the current pixel ratio and clips each primitive to its own pane.
 function primitive(draw, layer) {
   const renderer = { draw: target => target.useMediaCoordinateSpace(({ context, mediaSize }) => {
@@ -287,4 +289,36 @@ export function drawingPrimitive(chart, series, drawings, showAnchors) {
       project(item, scale, series, width)?.lines.some(segment => nearSegment(x, y, segment, tolerance)))
   }
   return layer
+}
+
+export function extremesPrimitive(chart, series, current) {
+  return primitive((ctx, size) => {
+    const { candles, mode, appearance, symbol } = current()
+    if (!appearance.extremes || size.height < 100 || size.width < 165) return
+    const scale = chart.timeScale()
+    const points = visibleExtremes(candles, scale.getVisibleLogicalRange(), mode)
+    ctx.font = '11px ui-monospace, monospace'
+    ctx.textBaseline = 'middle'
+    for (const [i, p] of points.entries()) {
+      const x = scale.logicalToCoordinate(p.index), y = series.priceToCoordinate(p.price)
+      if (x == null || y == null || y < 0 || y > size.height) continue
+      const text = price(p.price, symbol)
+      const w = ctx.measureText(text).width
+      const dir = x + 24 + w <= size.width ? 1 : -1
+      const above = (i === 0) !== appearance.inverted
+      const labelY = Math.min(size.height - 10, Math.max(10, y + (above ? -12 : 12)))
+      const labelX = dir === 1 ? x + 19 : x - 19 - w
+      ctx.strokeStyle = '#8192ab'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + 7 * dir, labelY)
+      ctx.lineTo(x + 15 * dir, labelY)
+      ctx.stroke()
+      ctx.fillStyle = '#10141cea'
+      ctx.fillRect(labelX - 2, labelY - 7, w + 4, 14)
+      ctx.fillStyle = '#b2c2d9'
+      ctx.fillText(text, labelX, labelY)
+    }
+  }, 'normal')
 }

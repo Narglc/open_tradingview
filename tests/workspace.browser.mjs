@@ -7,6 +7,11 @@ import { verifyHistory } from './history.browser.mjs'
 import { verifyIndicatorWorkflow } from './indicator-workflow.browser.mjs'
 import { verifyAlerts } from './alerts.browser.mjs'
 import { verifyMultichart } from './multichart.browser.mjs'
+import { verifyTerminalTools } from './terminal-tools.browser.mjs'
+import { verifyComparison } from './comparison.browser.mjs'
+import { verifyNWE } from './nwe.browser.mjs'
+import { verifyIndicatorCenter } from './indicator-center.browser.mjs'
+import { verifyPersonalIndicators } from './personal-indicators.browser.mjs'
 import { verifySecurity } from './pine-security.browser.mjs'
 import { verifyCache } from './cache.browser.mjs'
 import { verifyWorkers } from './pine-workers.browser.mjs'
@@ -197,6 +202,11 @@ try {
   await verifyStream(browser, base)
   await verifyProfiles(browser, base, shots)
   await verifyWorkers(browser, base)
+  await verifyTerminalTools(browser, base, shots)
+  await verifyComparison(browser, base, shots)
+  await verifyIndicatorCenter(browser, base, shots)
+  await verifyPersonalIndicators(browser, base, shots)
+  await verifyNWE(browser, base, shots)
   await verifySecurity(browser, base, shots)
   await verifyCache(browser, base, shots)
   console.log(

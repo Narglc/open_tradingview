@@ -1,3 +1,6 @@
+import { createStudyWarmup } from './history.js'
+import { endpointBars } from './pine/nadaraya.js'
+import { createIndicatorIndex } from './indicator-center-model.js'
 import { computeBuiltin } from './chart/builtins.js'
 import { pineExamples, runPine } from './pine/index.js'
 import { styledPlots } from './study-style.js'
@@ -5,13 +8,32 @@ import { snapshotStudies } from './templates.js'
 import { notify } from './ui.js'
 import { workspace, persist, templates, catalog, builtins, uid, makeBuiltin } from './workspace.js'
 
+function compatibleInputs(previous, next, params) {
+  const saved = new Map(previous.map(def => [def.id, def]))
+  const kept = {}
+  for (const def of next) {
+    const old = saved.get(def.id)
+    if (!old || old.type !== def.type || !Object.hasOwn(params, def.id)) continue
+    const value = params[def.id]
+    // Let edited defaults take effect on inputs the user hasn't customized.
+    if (value === old.default || (def.options && !def.options.includes(value))) continue
+    if ((def.min != null && value < def.min) || (def.max != null && value > def.max)) continue
+    kept[def.id] = value
+  }
+  return kept
+}
+
 // The visible chart and historical browsing share one revisioned result cache.
 // Live alerts during history browsing are computed independently of that cache.
 export function createStudyManager({ chartFrame, getRevision, getMarketVersion, redraw }) {
   let studyGeneration = 0
+  const indicatorIndex = createIndicatorIndex(catalog)
   const results = new Map()
   const errors = new Map()
   const pendingEdits = new WeakMap()
+  const warmup = createStudyWarmup()
+  const nwe = pineExamples.find(example => example.id === 'nwe')
+  const liveSignals = new WeakMap()
 
   function studyInputId(study) {
     return study.kind === 'pine' ? study.source : study.builtin
@@ -23,9 +45,19 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
     if (saved && saved.revision === revision && saved.input === input && saved.params === params)
       return saved.output
     if (study.kind === 'pine') {
-      return runPine(study.source, frame.candles, study.params || {}, {
+      const endpoint = study.source === nwe.source && study.params?.repaint === false
+      const prior = endpoint ? await warmup(frame, endpointBars) : []
+      const bars = prior.length ? prior.concat(frame.candles) : frame.candles
+      const output = await runPine(study.source, bars, study.params || {}, {
         symbol: frame.symbol, interval: frame.interval, exchange: frame.exchange, asOf: frame.candlesAsOf ?? frame.asOf,
       }, current)
+      if (!output || !endpoint) return output
+      if (bars.length < endpointBars) output.warning = '非重绘需 ' + endpointBars + ' 根连续 K 线，当前 ' + bars.length + ' 根'
+      if (prior.length) {
+        for (const plot of output.plots) plot.values = plot.values.slice(prior.length)
+        output.markers = output.markers.filter(m => m.time >= frame.candles[0].time)
+      }
+      return output
     }
     return computeBuiltin(study.builtin, study.params || {}, frame.candles)
   }
@@ -34,9 +66,36 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
       input: studyInputId(study), params: JSON.stringify(study.params || {}), revision, output,
     })
   }
-  function forChart(study, output) {
+  // The centered fit changes older bars. Keep only crosses actually observed
+  // on a live tail, never carry a retrospective marker into another view.
+  function chartMarkers(study, output, frame) {
+    if (study.source !== nwe.source || !output.repainting || !frame?.candles.length) {
+      liveSignals.delete(study)
+      return output.markers
+    }
+    if (frame.historical || frame.mode !== 'live') return output.markers
+    const key = JSON.stringify([frame.exchange, frame.symbol, frame.interval, study.params])
+    let signals = liveSignals.get(study)
+    if (signals?.key !== key) {
+      signals = { key, markers: new Map() }
+      liveSignals.set(study, signals)
+    }
+    const last = frame.candles.at(-1)?.time
+    const first = frame.candles.at(-500)?.time ?? frame.candles[0]?.time
+    for (const time of signals.markers.keys()) {
+      if (time < first || time > last) signals.markers.delete(time)
+    }
+    const marker = output.markers.at(-1)
+    if (marker && marker.time === last && !signals.markers.has(last)) signals.markers.set(last, marker)
+    if (!signals.markers.size) return output.markers
+    return output.markers.filter(m => !signals.markers.has(m.time))
+      .concat([...signals.markers.values()]).sort((a, b) => a.time - b.time)
+  }
+
+  function forChart(study, output, frame) {
     return {
       ...output,
+      markers: chartMarkers(study, output, frame),
       plots: styledPlots(output.plots, study.plotStyles),
       id: study.id,
       visible: study.visible !== false,
@@ -64,7 +123,7 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
       if (entry.status === 'fulfilled') {
         errors.delete(spec.id)
         remember(spec, revision, entry.value)
-        studies.push(forChart(spec, entry.value))
+        studies.push(forChart(spec, entry.value, frame))
       } else {
         const message = entry.reason?.message || '指标计算失败'
         if (errors.get(spec.id)?.message !== message) notify(spec.name + ' · ' + message)
@@ -119,29 +178,31 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
     pendingEdits.set(study, token)
     return () => pendingEdits.get(study) === token && workspace.studies.includes(study)
   }
-  async function add(item) {
-    if (item.group === 'Pine 指标') return savePine(item.source, null, item.id)
-    const study = makeBuiltin(item.id)
-    workspace.studies.push(study)
-    persist()
-    await redraw()
-    notify('已添加 ' + study.name)
+  async function previewStudy(item, params, frame, current) {
+    // No instance id or cache writes. Use the same candle context and Worker queue as the chart.
+    const spec = item.source != null
+      ? { kind: 'pine', source: item.source, params }
+      : { kind: 'builtin', builtin: item.baseId ?? item.id, params }
+    const output = await calculate(spec, frame, undefined, current)
+    if (current()) return output
   }
-  function compatibleInputs(previous, next, params) {
-    const saved = new Map(previous.map(def => [def.id, def]))
-    const kept = {}
-    for (const def of next) {
-      const old = saved.get(def.id)
-      if (!old || old.type !== def.type || !Object.hasOwn(params, def.id)) continue
-      const value = params[def.id]
-      // Let edited defaults take effect on inputs the user hasn't customized.
-      if (value === old.default || (def.options && !def.options.includes(value))) continue
-      if ((def.min != null && value < def.min) || (def.max != null && value > def.max)) continue
-      kept[def.id] = value
+  async function add(item, params = item.savedParams ?? {}) {
+    const libraryId = item.savedParams ? item.id : undefined
+    const origin = libraryId ? item.baseId : item.id
+    if (item.source != null) {
+      await savePine(item.source, null, origin, undefined, { params, libraryId })
+    } else {
+      const study = makeBuiltin(origin)
+      if (libraryId) study.libraryId = libraryId
+      study.params = { ...params }
+      workspace.studies.push(study)
+      persist()
+      await redraw()
+      notify('已添加 ' + study.name)
     }
-    return kept
+    indicatorIndex.record(item.id)
   }
-  async function savePine(source, id, exampleId, isOpen = () => true) {
+  async function savePine(source, id, exampleId, isOpen = () => true, { params, libraryId } = {}) {
     if (!source.trim()) throw Error('请先粘贴 Pine Script 源码')
     const old = workspace.studies.find((item) => item.id === id)
     if (id && !old) throw Error('指标已移除，请重新选择')
@@ -152,11 +213,12 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
       source,
       visible: old?.visible ?? true,
       exampleId: exampleId || '',
-      params: old?.source === source ? old.params : {},
+      params: params ? { ...params } : old?.source === source ? old.params : {},
+      ...(libraryId ? { libraryId } : {}),
     }
     const isCurrentEdit = beginEdit(old)
     const previous = results.get(id)?.output
-    if (old && previous && old.source !== source && !exampleId && Object.keys(old.params ?? {}).length) {
+    if (!params && old && previous && old.source !== source && !exampleId && Object.keys(old.params ?? {}).length) {
       // Read the new input declarations in the same bounded worker as the chart.
       const frame = requireMarket()
       const next = await runPine(source, frame.candles.slice(0, 1), {}, {
@@ -168,6 +230,7 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
     await commitStudies([study], ([result]) => {
       study.name = result.title
       if (old) {
+        if (old.source !== source) delete old.libraryId
         const samePlots = previous?.plots.length === result.plots.length && previous.plots.every((p, i) =>
           p.type === result.plots[i].type && p.title === result.plots[i].title)
         if (!samePlots) delete old.plotStyles
@@ -217,8 +280,11 @@ export function createStudyManager({ chartFrame, getRevision, getMarketVersion, 
 
   const actions = {
     catalog,
+    indicatorIndex,
     examples: pineExamples,
     add,
+    previewStudy,
+    compatibleInputs,
     savePine,
     setParams,
     toggle,

@@ -1,3 +1,4 @@
+import { createNW } from './nadaraya.js'
 import { createRequest } from './security.js'
 import { prepare } from './program.js'
 import { comparisonValue, constants, sources, marketValue, ta, withTransparency } from './builtins.js'
@@ -249,6 +250,14 @@ function evaluate(p, candles, params, context, budget, remote = false) {
       active.delete(fn)
       line = callLine
       return value
+    }
+    if (name === 'oc.nw') {
+      if (remote) throw Error('oc.nw 仅支持当前图表周期')
+      if (!state.kernel) {
+        state.kernel = createNW(candles, v, charge, reserveHistory)
+        result.repainting = Boolean(result.repainting || v.repaint)
+      }
+      return state.kernel(i, v)
     }
     if (drawing.has(name)) return draw(name, state, v, result, i, candles)
     // prepare() validates the required arguments for each signature, including OHLC-only studies.

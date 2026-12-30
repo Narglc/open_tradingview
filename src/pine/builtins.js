@@ -71,6 +71,7 @@ const signatures = {
   'math.abs': 'number',
   'math.max': 'a b',
   'math.min': 'a b',
+  'oc.nw': 'source bandwidth repaint',
   'ta.ema': 'source length',
   'ta.sma': 'source length',
   'ta.rma': 'source length',

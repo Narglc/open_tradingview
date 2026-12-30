@@ -61,6 +61,22 @@ try {
   const index = () => page.evaluate(() => window.index)
   await frame()
   assert.equal(await page.locator('.otv-chart-legends:visible').count(), 2)
+  const chartStyles = await page.evaluate(() => {
+    const style = { inverted:true, scale:'log', up:'#1088bb', line:'#3377ff', grid:'horizontal', magnet:true }
+    terminal.setAppearance(style)
+    const panes = fixtureChart.panes()
+    const main = { ...panes[0].priceScale('right').options() }
+    const lower = panes[1].priceScale('right').options()
+    const grid = structuredClone(fixtureChart.options().grid)
+    const up = panes[0].getSeries()[0].options().upColor
+    terminal.setMode('area')
+    const lineColor = panes[0].getSeries()[0].options().lineColor
+    terminal.setMode('candles')
+    terminal.setAppearance({})
+    return [main.mode,main.invertScale,lower.mode,lower.invertScale,grid.vertLines.visible,grid.horzLines.visible,up,lineColor]
+  })
+  assert.deepEqual(chartStyles,[1,true,0,false,false,true,'#1088bb','#3377ff'])
+  await frame()
   const rsi = page.locator('[data-study-id="rsi"]')
   const rsiValues = await rsi.locator('b').allTextContents()
   assert.equal(rsiValues.length, 2)

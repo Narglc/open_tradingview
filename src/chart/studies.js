@@ -62,6 +62,7 @@ export function createStudy(chart, pane, onDestroy) {
           autoscaleInfoProvider: i === 0 && references.length ? withLevels(references.map(l => l.value)) : null,
         }
         if (p.type !== 'histogram') Object.assign(options, {
+          lineStyle: study.repainting ? LineStyle.Dashed : LineStyle.Solid,
           lineWidth: Math.max(1, Math.min(4, Math.round(p.lineWidth || 1))),
           crosshairMarkerVisible: study.plots.length > 0, crosshairMarkerRadius: 3,
         })

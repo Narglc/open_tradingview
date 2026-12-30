@@ -11,8 +11,8 @@ function readDraft(key) {
   }
 }
 
-export function createSourceEditor(study, examples, error) {
-  const key = 'openchart.pine-draft.v1.' + (study ? 'edit.' + study.id : 'new')
+export function createSourceEditor(study, examples, error, entry) {
+  const key = 'openchart.pine-draft.v1.' + (entry ? 'library.' + entry.id : study ? 'edit.' + study.id : 'new')
   let draft = readDraft(key)
   const toolbar = el('div', 'editor-toolbar')
   const chooser = el('select')
@@ -71,9 +71,12 @@ export function createSourceEditor(study, examples, error) {
     code.scrollTop = code.scrollLeft = 0
     code.setSelectionRange(0, 0)
     refresh()
+    code.dispatchEvent(new Event('sourcechange'))
   }
-  const initial = study ?? examples[0]
-  load(draft ?? initial?.source ?? '', draft == null ? (study ? study.exampleId : initial?.id) : '')
+  const initial = study ?? entry ?? examples[0]
+  // Opening a library snapshot should never replace the separate new-script draft.
+  const initialId = study ? study.exampleId : initial?.baseId ?? initial?.id
+  load(entry?.source ?? draft ?? initial?.source ?? '', draft == null || entry ? initialId : '')
   chooser.addEventListener('change', () => {
     const example = examples.find(item => item.id === chooser.value)
     load(example?.source ?? draft ?? study?.source ?? '', example?.id)

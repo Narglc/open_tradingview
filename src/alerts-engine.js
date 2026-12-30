@@ -42,7 +42,8 @@ function readFrame(frame, studies) {
     const offset = study.offset ?? 0
     if (!study.id || !Number.isInteger(offset)) continue
     for (const [i, plot] of (study.plots ?? []).entries()) {
-      const name = study.title || '未命名指标'
+      const mode = study.repainting == null ? '' : study.repainting ? ' · 重绘' : ' · 非重绘'
+      const name = (study.title || '未命名指标') + mode
       const title = plot.title || '曲线 ' + (i + 1)
       const key = JSON.stringify([study.id, i])
       const signature = JSON.stringify([name, title, i, offset])

@@ -59,6 +59,53 @@ async function fetchPage(market, before, signal, at) {
   return page
 }
 
+// Read closed predecessors for a study without turning the live chart into a
+// history view. Share pending pages between the preview, chart and alerts.
+export function createStudyWarmup() {
+  const cache = new Map()
+  return async (market, requested) => {
+    const { exchange, symbol, interval, candles } = market
+    const size = Math.min(requested, maxBars - candles.length)
+    if (exchange !== 'OKX' || !candles.length || size <= 0) return []
+    const step = seconds[interval]
+    const keyAt = time => [exchange, symbol, interval, time, size].join(':')
+    const key = keyAt(candles[0].time)
+    const hit = cache.get(key)
+    if (hit && hit.until > Date.now()) return hit.job
+    const entry = { until: Infinity, first: candles.length > 1 ? candles[0] : null }
+    async function read() {
+      // The live feed discards exactly one candle on each roll. Move that
+      // closed candle into the warm-up instead of refetching four pages.
+      const previous = cache.get(keyAt(candles[0].time - step))
+      if (previous?.first && previous.until > Date.now() && previous.first.confirm !== '0') {
+        const old = await previous.job
+        entry.until = previous.until
+        return old.concat(previous.first).slice(-size)
+      }
+      let prefix = []
+      const signal = AbortSignal.timeout(10000)
+      try {
+        for (let pageNo = 0; pageNo < Math.ceil(size / pageSize) && prefix.length < size; pageNo++) {
+          const before = (prefix[0] ?? candles[0]).time
+          const page = await fetchPage(market, before, signal)
+          const tail = page.candles.at(-1)
+          if (!tail || tail.time + step !== before || tail.confirm === '0') break
+          prefix = page.candles.concat(prefix)
+          if (!page.hasMore) break
+        }
+      } catch {
+        // Keep the contiguous portion. Retry transient failures on a later tick.
+      }
+      if (prefix.length < size) entry.until = Date.now() + 30000
+      return prefix.slice(-size)
+    }
+    entry.job = read()
+    cache.set(key, entry)
+    if (cache.size > 3) cache.delete(cache.keys().next().value)
+    return entry.job
+  }
+}
+
 async function finalBar(market, time, signal) {
   const live = closedMarketBar(market, time)
   if (live) return live

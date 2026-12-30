@@ -1,4 +1,8 @@
 const paths = {
+  focus: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18M9 10l3-3 3 3m-3-3v5"/>',
+  swap: '<path d="M3 7h17l-4-4m5 14H4l4 4"/>',
+  compare: '<path d="M3 6l5 5 4-5 9 8M3 17l4-2 4 4 10-14"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M10 2h4l.6 2.5 2 .9 2.3-1.2 2.8 3-1.3 2.2.9 2 2.2.6v3l-2.4.5-1 2 1 2-2.4 2.4-2.5-1.1-1.8.7L14 24h-4l-.7-2.5-2-.8-2.1 1.1-2.8-2.9 1.2-2.1-.9-2L.5 14v-3l2.3-.7 1-2L2.6 6l2.6-2.5 2.2 1.2 2-.9z" transform="translate(1 0) scale(.91)"/>',
   edit: '<path d="m14 6 4 4M5 15 16.5 3.5a2.8 2.8 0 0 1 4 4L9 19l-6 2z"/>',
   bell: '<path d="M5.5 10a6.5 6.5 0 0 1 13 0c0 4 1 5 2 7H3.5c1-2 2-3 2-7M10 20a2.5 2.5 0 0 0 4 0M12 2v1"/>',
   grid: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h18"/>',

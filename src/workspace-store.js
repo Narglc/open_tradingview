@@ -1,3 +1,4 @@
+import { appearance } from './chart/appearance.js'
 import { builtinCatalog } from './chart/builtins.js'
 import { assets, intervals } from './ui.js'
 import { layoutSettings } from './multichart-model.js'
@@ -27,6 +28,7 @@ function readWorkspace(value, defaults, layout) {
   const interval = owns(intervals, value?.interval) ? value.interval : '5m'
   return {
     symbol, interval,
+    appearance: appearance(value?.appearance),
     mode: modes.includes(value?.mode) ? value.mode : 'candles',
     detailTab: value?.detailTab === 'quote' ? 'quote' : 'readings',
     previousStudies: Array.isArray(value?.previousStudies) && value.previousStudies.every(validStudy)
@@ -84,7 +86,7 @@ function portable(value) {
     normalized.syncCursor === layout.syncCursor && Array.isArray(layout.panes) && layout.panes.length === 3 &&
     normalized.panes.every((p, i) => p.symbol === layout.panes[i]?.symbol && p.interval === layout.panes[i].interval &&
       p.average === layout.panes[i].average))
-  return { symbol, interval, mode, detailTab, favorites: [...new Set(favorites)], layout: normalized,
+  return { symbol, interval, mode, detailTab, appearance: appearance(value.appearance), favorites: [...new Set(favorites)], layout: normalized,
     studies: value.studies.map(portableStudy) }
 }
 

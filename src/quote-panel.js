@@ -1,3 +1,4 @@
+import { closeClock, orderSymbols, rangePosition } from './quote-model.js'
 import { $, assets, coin, el, percentage, periodName, price, volume } from './ui.js'
 
 export function createQuotePanel({ workspace, getMarket, selectedBar, selectSymbol }) {
@@ -21,6 +22,18 @@ export function createQuotePanel({ workspace, getMarket, selectedBar, selectSymb
   function showOHLC(bar = selectedBar()) {
     const root = $('ohlc')
     root.replaceChildren()
+    const stamp = $('bar-stamp')
+    const extra = $('bar-extra')
+    extra.replaceChildren()
+    stamp.textContent = ''
+    stamp.removeAttribute('datetime')
+    if (bar) {
+      const iso = new Date(bar.time * 1000).toISOString()
+      stamp.dateTime = iso
+      stamp.textContent = iso.slice(0,16).replace('T',' ') + ' UTC'
+      const pct = bar.open ? (bar.close - bar.open) / bar.open * 100 : null
+      extra.append(el('span',tone(pct),percentage(pct)),el('span','','量 ' + volume(bar.volume)))
+    }
     for (const [label, field] of [
       ['开', 'open'],
       ['高', 'high'],
@@ -34,43 +47,101 @@ export function createQuotePanel({ workspace, getMarket, selectedBar, selectSymb
       root.append(pair)
     }
   }
+  const filter = $('watch-query')
+  const filterButton = $('filter-button')
+  const sorts = document.querySelectorAll('[data-sort]')
+  let sortBy, direction
+  function toggleFilter() {
+    const show = $('watch-search').hidden
+    $('watch-search').hidden = !show
+    filterButton.setAttribute('aria-expanded', String(show))
+    if (show) filter.focus()
+    else {
+      filter.value = ''
+      renderWatch()
+      filterButton.focus()
+    }
+  }
+  filterButton.addEventListener('click', toggleFilter)
+  filter.addEventListener('input', renderWatch)
+  filter.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      toggleFilter()
+    }
+  })
+  for (const field of sorts) field.addEventListener('click', () => {
+    const first = field.dataset.sort === 'symbol' ? 'asc' : 'desc'
+    if (sortBy !== field.dataset.sort) {
+      sortBy = field.dataset.sort
+      direction = first
+    } else if (direction === first) direction = first === 'desc' ? 'asc' : 'desc'
+    else sortBy = null
+    for (const btn of sorts) {
+      const active = btn.dataset.sort === sortBy
+      btn.dataset.order = active ? direction : ''
+      btn.setAttribute('aria-pressed',String(active))
+      btn.title = active ? (direction === 'asc' ? '升序' : '降序') + ' · 再次点击切换' : btn.getAttribute('aria-label')
+    }
+    renderWatch()
+  })
+
+  function createRow(symbol) {
+    const row = el('button','watch-row')
+    row.dataset.symbol = symbol
+    row.setAttribute('aria-label', '查看 ' + symbol + ' 行情')
+    const asset = el('span', 'row-asset')
+    const text = el('span')
+    text.append(el('strong', '', symbol), el('small', '', assets[symbol].en))
+    asset.append(coin(symbol), text)
+    const range = el('span','quote-track')
+    range.append(el('i'))
+    const column = el('span','watch-price')
+    column.append(el('span','watch-num'),range)
+    row.append(asset, column, el('span','watch-pct'))
+    row.addEventListener('click', () => selectSymbol(symbol))
+    return row
+  }
+  const rows = new Map()
   function renderWatch() {
     const root = $('watch-rows')
-    const rows = root.querySelectorAll('.watch-row')
-    if (rows.length && rows.length === workspace.favorites.length &&
-        workspace.favorites.every((symbol, i) => symbol === rows[i].dataset.symbol)) {
-      rows.forEach(row => {
-        const { symbol } = row.dataset
-        const quote = quoteFor(symbol)
-        row.classList.toggle('is-selected', workspace.symbol === symbol)
-        row.setAttribute('aria-pressed', String(workspace.symbol === symbol))
-        row.querySelector('.watch-num').textContent = price(quote?.price, symbol)
-        const pct = row.querySelector('.watch-pct')
-        pct.textContent = percentage(quote?.changePct)
-        pct.className = 'watch-pct ' + tone(quote?.changePct)
-      })
+    const query = filter.value.toLowerCase().trim()
+    const matches = workspace.favorites.filter(symbol =>
+      (symbol + 'USDT ' + assets[symbol].name + ' ' + assets[symbol].en).toLowerCase().includes(query))
+    const symbols = orderSymbols(matches,quoteFor,sortBy,direction)
+    if (!symbols.length) {
+      root.replaceChildren(el('p','watch-empty',query ? '自选中没有匹配的币种' : '点右上角 +，用星标添加自选币种'))
       return
     }
-    root.replaceChildren()
-    workspace.favorites.forEach((symbol) => {
+    // Keep the existing buttons (including keyboard focus) on price ticks.
+    for (const [i, symbol] of symbols.entries()) {
+      if (!rows.has(symbol)) rows.set(symbol,createRow(symbol))
+      const row = rows.get(symbol)
+      if (root.children[i] !== row) root.insertBefore(row,root.children[i] ?? null)
       const quote = quoteFor(symbol)
-      const row = el('button', 'watch-row' + (workspace.symbol === symbol ? ' is-selected' : ''))
-      row.dataset.symbol = symbol
-      row.setAttribute('aria-label', '查看 ' + symbol + ' 行情')
+      row.classList.toggle('is-selected', workspace.symbol === symbol)
       row.setAttribute('aria-pressed', String(workspace.symbol === symbol))
-      const asset = el('span', 'row-asset')
-      const text = el('span')
-      text.append(el('strong', '', symbol), el('small', '', assets[symbol].en))
-      asset.append(coin(symbol), text)
-      row.append(
-        asset,
-        el('span', 'watch-num', price(quote?.price, symbol)),
-        el('span', 'watch-pct ' + tone(quote?.changePct), percentage(quote?.changePct)),
-      )
-      row.addEventListener('click', () => selectSymbol(symbol))
-      root.append(row)
-    })
-    if (!workspace.favorites.length) root.append(el('p', 'watch-empty', '点右上角 +，用星标添加自选币种'))
+      row.querySelector('.watch-num').textContent = price(quote?.price, symbol)
+      const pct = row.querySelector('.watch-pct')
+      pct.textContent = percentage(quote?.changePct)
+      pct.className = 'watch-pct ' + tone(quote?.changePct)
+      const track = row.querySelector('.quote-track')
+      const at = rangePosition(quote)
+      track.hidden = at == null
+      if (at != null) {
+        track.firstChild.style.left = at + '%'
+        track.title = '24h 区间 ' + price(quote.low,symbol) + ' – ' + price(quote.high,symbol)
+      }
+    }
+    while (root.children.length > symbols.length) root.lastChild.remove()
+  }
+  function tickClock(historical) {
+    const frame = getMarket()
+    const time = !historical && closeClock(frame, Date.now()/1000)
+    $('candle-label').textContent = time ? '距收盘' : 'K 线状态'
+    $('candle-clock').textContent = time || (historical ? '历史' : !frame ? '—' :
+      frame.mode === 'snapshot' ? '快照' : '待更新')
   }
   function tone(change) {
     return Number.isFinite(change) ? (change >= 0 ? 'up' : 'down') : ''
@@ -131,6 +202,13 @@ export function createQuotePanel({ workspace, getMarket, selectedBar, selectSymb
     const symbol = workspace.symbol
     const q = quoteFor(symbol)
     $('heading-price').textContent = price(q?.price ?? getMarket()?.candles.at(-1)?.close, symbol)
+    $('heading-price').className = tone(q?.changePct)
+    $('band-low').textContent = price(q?.low,symbol)
+    $('band-high').textContent = price(q?.high,symbol)
+    $('band-volume').textContent = q ? volume(q.volume) + ' ' + symbol : '—'
+    const at = rangePosition(q)
+    $('band-marker').hidden = at == null
+    if (at != null) $('band-marker').style.left = at + '%'
     $('heading-change').className = tone(q?.changePct)
     $('heading-change').textContent = q ? percentage(q.changePct) + ' · 24h' : ''
     $('last-price').textContent = price(q?.price, symbol)
@@ -140,10 +218,8 @@ export function createQuotePanel({ workspace, getMarket, selectedBar, selectSymb
     $('day-high').textContent = price(q?.high, symbol)
     $('day-volume').textContent = q ? volume(q.volume) + ' ' + symbol : '—'
     $('quote-exchange').textContent = getMarket() ? getMarket().exchange + ' · 现货' : '—'
-    $('range-pin').hidden = !q
-    if (q)
-      $('range-pin').style.left =
-        Math.max(0, Math.min(100, ((q.price - q.low) / (q.high - q.low || 1)) * 100)) + '%'
+    $('range-pin').hidden = at == null
+    if (at != null) $('range-pin').style.left = at + '%'
     document.title = symbol + ' ' + price(q?.price, symbol) + ' · OpenChart'
     drawSpark()
   }
@@ -156,5 +232,5 @@ export function createQuotePanel({ workspace, getMarket, selectedBar, selectSymb
       label + ' · ' + new Date(seconds * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
   }
   new ResizeObserver(drawSpark).observe($('spark').parentElement)
-  return { showOHLC, renderWatch, renderInstrument, renderQuotes, feed, showDataTime, updateQuotes, quotesHealthy }
+  return { tickClock, showOHLC, renderWatch, renderInstrument, renderQuotes, feed, showDataTime, updateQuotes, quotesHealthy }
 }

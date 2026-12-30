@@ -1,15 +1,12 @@
+import { createPinePreview } from './pine-preview.js'
+import { createInput, readInput, writeField } from './indicator-fields.js'
 import { $, assets, button, coin, el, icon, notify } from './ui.js'
 import { snapshotStudies } from './templates.js'
 import { styleControls } from './study-style.js'
 import { createSourceEditor } from './pine-editor.js'
-
-function timeframeLabel(value, study) {
-  if (value === '') return study.exampleId === 'htf' ? '自动' : '图表周期'
-  if (/^1?D$/.test(value)) return '1 天'
-  if (/^1?W$/.test(value)) return '1 周'
-  if (/^[1-9]\d*$/.test(value)) return value % 60 ? value + ' 分钟' : value / 60 + ' 小时'
-  return String(value)
-}
+import { createIndicatorCenter } from './indicator-center.js'
+import './indicator-center.css'
+import './pine-preview.css'
 
 export function createDialogs(api) {
   const dialog = $('modal')
@@ -109,6 +106,8 @@ export function createDialogs(api) {
   }
   function library(initial = 'catalog') {
     open('指标')
+    const header = content.firstElementChild
+    let center
     let tab = initial
     const tabs = el('div', 'dialog-tabs')
     const catBtn = button('指标库', () => {
@@ -120,52 +119,39 @@ export function createDialogs(api) {
       draw()
     })
     tabs.append(catBtn, activeBtn)
-    const { field, input } = searchBox('搜索指标，如 RSI、布林带、Range Filter')
     const list = el('div', 'catalog-list')
     const error = errorLine()
+    const paste = button('打开 Pine 编辑器', () => pine(), 'secondary-action')
+    const actions = actionBar(button('指标模板', templates, 'secondary-action'), paste)
+    const updateCount = () => { activeBtn.textContent = '已添加 (' + ws.studies.length + ')' }
+    async function add(item, params) {
+      error.hidden = true
+      try {
+        await api.add(item, params)
+        updateCount()
+        if (tab === 'active' && tabs.isConnected) draw()
+        return true
+      } catch (err) {
+        showError(error, err)
+        return false
+      }
+    }
     const draw = () => {
       catBtn.classList.toggle('active', tab === 'catalog')
       activeBtn.classList.toggle('active', tab === 'active')
-      activeBtn.textContent = '已添加 (' + ws.studies.length + ')'
-      field.hidden = tab === 'active'
-      list.replaceChildren()
-      const query = input.value.trim().toLowerCase()
+      updateCount()
+      dialog.classList.toggle('indicator-center', tab === 'catalog')
+      header.firstElementChild.textContent = tab === 'catalog' ? '指标中心' : '指标'
       if (tab === 'catalog') {
-        const items = api.catalog.filter((item) =>
-          (item.name + ' ' + item.description + ' ' + item.id).toLowerCase().includes(query),
-        )
-        for (const group of ['内置指标', 'Pine 指标']) {
-          const members = items.filter((item) => item.group === group)
-          if (!members.length) continue
-          list.append(el('h3', 'catalog-category', group))
-          members.forEach((item) => {
-            const row = el('div', 'catalog-row')
-            const label = el('div', 'catalog-name')
-            label.append(el('strong', '', item.name), el('small', '', item.description))
-            const add = button(
-              '添加 ' + item.name,
-              async () => {
-                add.disabled = true
-                error.hidden = true
-                try {
-                  await api.add(item)
-                  add.innerHTML = icon('check')
-                  activeBtn.textContent = '已添加 (' + ws.studies.length + ')'
-                } catch (err) {
-                  showError(error, err)
-                } finally {
-                  add.disabled = false
-                }
-              },
-              'icon-button add-study',
-              'plus',
-            )
-            row.append(label, add)
-            list.append(row)
-          })
-        }
-        if (!list.children.length) list.append(el('p', 'empty-list', '没有找到匹配的指标'))
+        center ??= createIndicatorCenter(api, dialog, searchBox('搜索指标，如 RSI、布林带、Range Filter'), add,
+          (item, params) => pine(null, { ...item, initialParams: params }))
+        header.lastElementChild.before(tabs, actions)
+        content.replaceChildren(header, center.root, error)
+        center.refresh(true)
+        if (!matchMedia('(max-width: 760px)').matches) center.root.querySelector('input').focus()
       } else {
+        content.replaceChildren(header, tabs, list, error, actions)
+        list.replaceChildren()
         ws.studies.forEach((study) => {
           const row = el('div', 'catalog-row applied-row')
           const label = el('div', 'catalog-name')
@@ -199,11 +185,7 @@ export function createDialogs(api) {
         if (!list.children.length) list.append(el('p', 'empty-list', '图表上还没有指标'))
       }
     }
-    input.addEventListener('input', draw)
-    const paste = button('打开 Pine 编辑器', () => pine(), 'secondary-action')
-    content.append(tabs, field, list, error, actionBar(button('指标模板', templates, 'secondary-action'), paste))
     draw()
-    if (initial === 'catalog') input.focus()
   }
   function settings(id) {
     const study = ws.studies.find((entry) => entry.id === id)
@@ -214,47 +196,11 @@ export function createDialogs(api) {
     const inputs = api.inputs(id)
     const fields = []
     const error = errorLine()
-    function writeField(def, field, value) {
-      if (field.type === 'checkbox') field.checked = value === true
-      else if (field.type === 'color') {
-        if (!/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) value = def.default
-        field.value = value.slice(0, 7)
-        field.dataset.alpha = value.slice(7)
-      } else field.value = String(value ?? '')
-    }
     for (const def of inputs) {
       const label = el('label', 'setting-row')
       label.append(el('span', '', def.title || def.id))
       const value = study.params?.[def.id] ?? def.default
-      let field
-      if (def.options?.length || def.type === 'source') {
-        field = el('select')
-        const choices = def.options?.length
-          ? def.options
-          : ['open', 'high', 'low', 'close', 'hl2', 'hlc3', 'ohlc4']
-        for (const option of choices) {
-          const label = def.type === 'timeframe' ? timeframeLabel(option, study) : String(option)
-          const opt = el('option', '', label)
-          opt.value = String(option)
-          field.append(opt)
-        }
-      } else {
-        field = el('input')
-        if (def.type === 'bool') {
-          field.type = 'checkbox'
-        } else if (['float', 'int'].includes(def.type)) {
-          field.type = 'number'
-          field.required = true
-          field.step = String(def.step ?? (def.type === 'int' ? 1 : 'any'))
-          if (def.min != null) field.min = String(def.min)
-          if (def.max != null) field.max = String(def.max)
-        } else {
-          field.type = def.type === 'color' ? 'color' : 'text'
-        }
-      }
-      writeField(def, field, value)
-      field.name = def.id
-      field.setAttribute('aria-label', def.title || def.id)
+      const field = createInput(def, value, study.exampleId)
       label.append(field)
       fields.push([def, field])
       form.append(label)
@@ -299,10 +245,7 @@ export function createDialogs(api) {
           field.step = spinnerStep
           if (!valid) return
         }
-        if (def.type === 'bool') params[def.id] = field.checked
-        else if (['float', 'int'].includes(def.type)) params[def.id] = Number(field.value)
-        else if (field.type === 'color') params[def.id] = field.value + field.dataset.alpha
-        else params[def.id] = field.value
+        params[def.id] = readInput(def, field)
       }
       save.disabled = true
       form.inert = true
@@ -322,24 +265,26 @@ export function createDialogs(api) {
     })
     content.append(form)
   }
-  function pine(id) {
+  function pine(id, entry) {
     const study = ws.studies.find((item) => item.id === id)
     open('Pine 编辑器', 'pine-dialog')
     const error = errorLine()
-    const source = createSourceEditor(study, api.examples, error)
+    const source = createSourceEditor(study, api.examples, error, entry)
     const { code, chooser } = source
     const run = button(study ? '应用到图表' : '添加到图表', submit, 'primary-action')
     const hint = el('span', 'keyboard-hint', 'Pine 指标语法子集 · Ctrl / ⌘ + Enter')
+    const preview = createPinePreview(api, dialog, source, run, study, entry)
     async function submit() {
       if (run.disabled) return
       const current = () => dialog.open && content.contains(code)
       run.disabled = true
       code.readOnly = chooser.disabled = true
-      source.info.inert = true
+      source.info.inert = preview.body.inert = true
+      preview.toggle.disabled = true
       error.hidden = true
       run.textContent = '计算中…'
       try {
-        await api.savePine(code.value, id, chooser.value, current)
+        await api.savePine(code.value, id, chooser.value, current, preview.settings())
         if (!current()) return
         source.applied()
         close()
@@ -350,7 +295,8 @@ export function createDialogs(api) {
         source.selectError(err.message)
       } finally {
         code.readOnly = chooser.disabled = false
-        source.info.inert = false
+        source.info.inert = preview.body.inert = false
+        preview.toggle.disabled = false
         run.disabled = false
         run.textContent = study ? '应用到图表' : '添加到图表'
       }
@@ -377,7 +323,7 @@ export function createDialogs(api) {
         code.dispatchEvent(new Event('input'))
       }
     })
-    content.append(source.toolbar, source.editor, source.info, error, actionBar(hint, run))
+    content.append(preview.body, error, actionBar(hint, preview.toggle, preview.save, run))
   }
   function templates() {
     open('指标模板', 'templates-dialog')
@@ -539,6 +485,9 @@ export function createDialogs(api) {
     open('图表操作与快捷键')
     const items = el('dl', 'shortcut-list')
     for (const [command, key] of [
+      ['查找功能、币种和指标', 'Ctrl / ⌘ + K'],
+      ['币种比较', 'B'],
+      ['专注主图 / 恢复副图', 'F'],
       ['选择交易对', '/'],
       ['添加指标', 'I'],
       ['指标模板', 'T'],
